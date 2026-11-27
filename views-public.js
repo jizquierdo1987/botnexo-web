@@ -1,0 +1,308 @@
+(function () {
+  function esc(s) {
+    return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  async function renderLanding($app) {
+    const I18n = window.BotI18n;
+    const cfg = window.BOTNEXO_CONFIG || {};
+    const waSupport = cfg.SUPPORT_WHATSAPP ? ('https://wa.me/' + cfg.SUPPORT_WHATSAPP + '?text=' + encodeURIComponent('Hola, deseo información sobre BotNexo SaaS para mi empresa.')) : '#solicitar';
+
+    let meta = { active_orgs_count: 2, plans: [] };
+    try {
+      meta = await window.BotApi.post('public_landing', {}, { anonymous: true });
+    } catch (e) {
+      // Si aún no se configuró API_BASE_URL, mostrar landing comercial con planes referenciales
+      meta.plans = [
+        { plan_id: 'starter', nombre: 'Plan Starter (Llave en Mano)', precio_usd: 29, max_usuarios: 5, max_tokens_mes: 1000000, notas_voz: true, permitir_byok_ia: false, permitir_byok_mail: false, descripcion: 'Ideal para oficinas, consultorios y negocios locales.' },
+        { plan_id: 'pro_byok', nombre: 'Plan Pro Multi-LLM (BYOK)', precio_usd: 49, max_usuarios: 15, max_tokens_mes: 3000000, notas_voz: true, permitir_byok_ia: true, permitir_byok_mail: true, descripcion: 'Para ISPs, clínicas y empresas con API Key propia (OpenAI, Gemini o Claude).' },
+        { plan_id: 'enterprise', nombre: 'Plan Enterprise VIP', precio_usd: 99, max_usuarios: 50, max_tokens_mes: 10000000, notas_voz: true, permitir_byok_ia: true, permitir_byok_mail: true, descripcion: 'Alta concurrencia con shard dedicado y soporte prioritario.' }
+      ];
+    }
+
+    const sectorCards = Object.keys(I18n.INDUSTRIES).map(function (key) {
+      const ind = I18n.INDUSTRIES[key];
+      return '<div class="col-md-6 col-lg-3">' +
+        '<div class="bn-card p-4 h-100">' +
+          '<div class="d-inline-flex align-items-center justify-content-center rounded-3 bg-success-subtle text-success mb-3" style="width:44px;height:44px"><i class="bi ' + esc(ind.icon) + ' fs-5"></i></div>' +
+          '<h6 class="fw-bold mb-2">' + esc(ind.label) + '</h6>' +
+          '<ul class="list-unstyled small text-secondary mb-0">' +
+            '<li><i class="bi bi-check2 text-success me-1"></i>' + esc(ind.queues.Ventas) + '</li>' +
+            '<li><i class="bi bi-check2 text-success me-1"></i>' + esc(ind.queues.Reparaciones) + '</li>' +
+            '<li><i class="bi bi-check2 text-success me-1"></i>' + esc(ind.queues.Agente) + '</li>' +
+          '</ul>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+
+    const planCards = (meta.plans || []).map(function (p) {
+      const isPro = p.plan_id === 'pro_byok';
+      return '<div class="col-md-4">' +
+        '<div class="bn-card p-4 h-100 d-flex flex-column justify-content-between ' + (isPro ? 'border-success border-2' : '') + '">' +
+          '<div>' +
+            (isPro ? '<span class="badge text-bg-success mb-2">Más solicitado</span>' : '') +
+            '<h5 class="fw-bold mb-1">' + esc(p.nombre) + '</h5>' +
+            '<p class="small text-secondary mb-3">' + esc(p.descripcion) + '</p>' +
+            '<div class="fs-2 fw-black mb-3">$' + esc(p.precio_usd) + '<span class="fs-6 fw-normal text-secondary"> USD / mes</span></div>' +
+            '<ul class="list-unstyled small text-secondary mb-4">' +
+              '<li class="mb-1"><i class="bi bi-people text-success me-2"></i>Hasta ' + esc(p.max_usuarios) + ' usuarios en panel</li>' +
+              '<li class="mb-1"><i class="bi bi-mic text-success me-2"></i>Notas de voz IA: ' + (p.notas_voz ? 'Sí' : 'No') + '</li>' +
+              '<li class="mb-1"><i class="bi bi-cpu text-success me-2"></i>Motor IA BYOK (OpenAI/Gemini/Claude): ' + (p.permitir_byok_ia ? 'Sí' : 'Plan servidor') + '</li>' +
+              '<li class="mb-1"><i class="bi bi-envelope text-success me-2"></i>Correo BYOK (Brevo/Resend): ' + (p.permitir_byok_mail ? 'Sí' : 'No') + '</li>' +
+            '</ul>' +
+          '</div>' +
+          '<a href="#solicitar" data-plan-pick="' + esc(p.plan_id) + '" class="btn ' + (isPro ? 'bn-btn-primary' : 'btn-outline-success fw-semibold') + ' w-100">Solicitar este plan</a>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+
+    const countryOpts = Object.keys(I18n.COUNTRIES).map(function (code) {
+      return '<option value="' + code + '">' + esc(I18n.COUNTRIES[code].name) + ' (' + I18n.COUNTRIES[code].currency + ')</option>';
+    }).join('');
+
+    $app.innerHTML =
+      '<section id="inicio" class="bn-hero">' +
+        '<div class="container">' +
+          '<div class="row g-5 align-items-center">' +
+            '<div class="col-lg-7">' +
+              '<span class="bn-eyebrow">' + esc(I18n.t('hero_eyebrow')) + '</span>' +
+              '<h1 class="bn-hero-title mb-3">' + esc(I18n.t('hero_title')) + '</h1>' +
+              '<p class="lead fs-6 text-secondary mb-4">' + esc(I18n.t('hero_sub')) + '</p>' +
+              '<div class="d-flex flex-wrap gap-2 mb-4">' +
+                '<a href="/login" data-link class="btn bn-btn-primary px-4 py-2"><i class="bi bi-box-arrow-in-right me-2"></i>' + esc(I18n.t('btn_enter_panel')) + '</a>' +
+                '<a href="#solicitar" class="btn btn-outline-secondary fw-semibold px-4 py-2 rounded-3"><i class="bi bi-send me-2"></i>' + esc(I18n.t('btn_request_demo')) + '</a>' +
+                '<a href="' + waSupport + '" target="_blank" class="btn btn-outline-success fw-semibold px-4 py-2 rounded-3"><i class="bi bi-whatsapp me-2"></i>WhatsApp</a>' +
+              '</div>' +
+              '<div class="d-flex flex-wrap gap-3 small text-secondary">' +
+                '<span><i class="bi bi-building text-success me-1"></i>Multi-organización</span>' +
+                '<span><i class="bi bi-globe2 text-success me-1"></i>7+ países · ES / PT-BR</span>' +
+                '<span><i class="bi bi-shield-lock text-success me-1"></i>MFA TOTP + Step-Up</span>' +
+              '</div>' +
+            '</div>' +
+            '<div class="col-lg-5">' +
+              '<div class="bn-card p-4">' +
+                '<div class="d-flex justify-content-between align-items-center mb-3">' +
+                  '<div class="d-flex gap-1"><span class="rounded-circle bg-secondary-subtle" style="width:9px;height:9px"></span><span class="rounded-circle bg-secondary-subtle" style="width:9px;height:9px"></span><span class="rounded-circle bg-secondary-subtle" style="width:9px;height:9px"></span></div>' +
+                  '<span class="small text-secondary fw-semibold">Portal público por empresa</span>' +
+                '</div>' +
+                '<div class="row g-3 mb-3">' +
+                  '<div class="col-6"><div class="bn-stat-box"><div class="small text-secondary">Países listos</div><div class="fs-3 fw-black">7+</div></div></div>' +
+                  '<div class="col-6"><div class="bn-stat-box"><div class="small text-secondary">Aislamiento</div><div class="fs-3 fw-black">100%</div></div></div>' +
+                '</div>' +
+                '<label class="form-label small fw-bold mb-1">Ir directo a una organización</label>' +
+                '<div class="input-group">' +
+                  '<span class="input-group-text small">/o/</span>' +
+                  '<input type="text" id="quickOrgSlug" class="form-control" placeholder="ej: gonet o cnt-zamora" />' +
+                  '<button class="btn bn-btn-primary" type="button" id="btnQuickOrg">Abrir</button>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+      '</section>' +
+
+      '<section id="sectores" class="py-5">' +
+        '<div class="container">' +
+          '<div class="text-center mb-4">' +
+            '<span class="bn-eyebrow">Multi-Rubro</span>' +
+            '<h2 class="fw-bold">' + esc(I18n.t('sec_sectors')) + '</h2>' +
+            '<p class="small text-secondary">El mismo motor de IA se adapta a las colas de atención y catálogo de conocimiento de cada negocio.</p>' +
+          '</div>' +
+          '<div class="row g-4">' + sectorCards + '</div>' +
+        '</div>' +
+      '</section>' +
+
+      '<section id="planes" class="py-5">' +
+        '<div class="container">' +
+          '<div class="text-center mb-4">' +
+            '<span class="bn-eyebrow">Suscripciones</span>' +
+            '<h2 class="fw-bold">' + esc(I18n.t('sec_plans')) + '</h2>' +
+          '</div>' +
+          '<div class="row g-4">' + planCards + '</div>' +
+        '</div>' +
+      '</section>' +
+
+      '<section id="solicitar" class="py-5">' +
+        '<div class="container" style="max-width:780px">' +
+          '<div class="bn-card p-4 p-md-5">' +
+            '<div class="text-center mb-4">' +
+              '<span class="bn-eyebrow">Activación Comercial</span>' +
+              '<h2 class="fw-bold mb-1">' + esc(I18n.t('sec_request')) + '</h2>' +
+              '<p class="small text-secondary mb-0">Déjanos los datos de tu organización y activaremos tu entorno aislado en minutos.</p>' +
+            '</div>' +
+            '<form id="leadForm" class="row g-3">' +
+              '<div class="col-md-6"><label class="form-label small fw-semibold">Tu nombre *</label><input type="text" id="ldNombre" class="form-control" required /></div>' +
+              '<div class="col-md-6"><label class="form-label small fw-semibold">Empresa / Organización *</label><input type="text" id="ldEmpresa" class="form-control" placeholder="Ej: Clínica Sur / GONET" required /></div>' +
+              '<div class="col-md-4"><label class="form-label small fw-semibold">Sector / Rubro</label>' +
+                '<select id="ldRubro" class="form-select">' +
+                  '<option value="telecom">Telecomunicaciones / ISP</option>' +
+                  '<option value="salud">Hospital / Clínica / Consultorio</option>' +
+                  '<option value="oficina">Oficina / Servicios Profesionales</option>' +
+                  '<option value="comercio">Comercio / Tienda / Delivery</option>' +
+                '</select></div>' +
+              '<div class="col-md-4"><label class="form-label small fw-semibold">País</label><select id="ldPais" class="form-select">' + countryOpts + '</select></div>' +
+              '<div class="col-md-4"><label class="form-label small fw-semibold">Plan de interés</label>' +
+                '<select id="ldPlan" class="form-select">' +
+                  '<option value="starter">Starter (Llave en Mano)</option>' +
+                  '<option value="pro_byok" selected>Pro Multi-LLM (BYOK)</option>' +
+                  '<option value="enterprise">Enterprise VIP</option>' +
+                '</select></div>' +
+              '<div class="col-md-6"><label class="form-label small fw-semibold">Correo electrónico *</label><input type="email" id="ldEmail" class="form-control" required /></div>' +
+              '<div class="col-md-6"><label class="form-label small fw-semibold">WhatsApp (con código de país) *</label><input type="tel" id="ldWhatsapp" class="form-control" placeholder="+593 99..." required /></div>' +
+              '<div class="col-12"><label class="form-label small fw-semibold">Cuéntanos qué deseas automatizar</label><textarea id="ldMensaje" rows="3" class="form-control" placeholder="Ej: Agendamiento de citas médicas, soporte técnico FTTH, atención comercial 24/7..."></textarea></div>' +
+              '<div class="col-12"><div id="ldMsg" class="alert d-none small py-2 mb-0"></div></div>' +
+              '<div class="col-12 d-flex flex-wrap gap-2 justify-content-end">' +
+                '<a href="' + waSupport + '" target="_blank" class="btn btn-outline-success fw-semibold"><i class="bi bi-whatsapp me-1"></i>Escribir directo por WhatsApp</a>' +
+                '<button type="submit" id="btnLeadSubmit" class="btn bn-btn-primary px-4">Enviar solicitud</button>' +
+              '</div>' +
+            '</form>' +
+          '</div>' +
+        '</div>' +
+      '</section>';
+
+    const openOrg = function () {
+      const slug = document.getElementById('quickOrgSlug').value.trim();
+      if (slug) window.BotApp.navigate('/o/' + encodeURIComponent(slug));
+    };
+    document.getElementById('btnQuickOrg').onclick = openOrg;
+    document.getElementById('quickOrgSlug').onkeydown = function (ev) { if (ev.key === 'Enter') openOrg(); };
+
+    $app.querySelectorAll('[data-plan-pick]').forEach(function (a) {
+      a.addEventListener('click', function () {
+        const sel = document.getElementById('ldPlan');
+        if (sel) sel.value = a.getAttribute('data-plan-pick');
+      });
+    });
+
+    document.getElementById('leadForm').onsubmit = async function (ev) {
+      ev.preventDefault();
+      const btn = document.getElementById('btnLeadSubmit');
+      const box = document.getElementById('ldMsg');
+      box.className = 'alert d-none small py-2 mb-0';
+      btn.disabled = true;
+      btn.textContent = 'Enviando...';
+      try {
+        const res = await window.BotApi.post('commercial_request', {
+          nombre: document.getElementById('ldNombre').value.trim(),
+          empresa: document.getElementById('ldEmpresa').value.trim(),
+          rubro: document.getElementById('ldRubro').value,
+          pais: document.getElementById('ldPais').value,
+          plan_interes: document.getElementById('ldPlan').value,
+          email: document.getElementById('ldEmail').value.trim(),
+          whatsapp: document.getElementById('ldWhatsapp').value.trim(),
+          mensaje: document.getElementById('ldMensaje').value.trim()
+        }, { anonymous: true });
+        box.className = 'alert alert-success small py-2 mb-0';
+        box.textContent = res.message;
+        document.getElementById('leadForm').reset();
+      } catch (e) {
+        box.className = 'alert alert-danger small py-2 mb-0';
+        box.textContent = e.message;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Enviar solicitud';
+      }
+    };
+  }
+
+  function renderLogin($app, prefillSlug) {
+    $app.innerHTML =
+      '<div class="container py-5" style="max-width:440px">' +
+        '<div class="bn-card p-4 p-md-5">' +
+          '<div class="text-center mb-4">' +
+            '<img src="/icon-192.png" alt="BotNexo" width="54" height="54" class="rounded-4 shadow-sm mb-3" />' +
+            '<h3 class="fw-bold mb-1">Ingresar al Panel</h3>' +
+            '<p class="small text-secondary mb-0">Accede con tu correo y contraseña autorizados</p>' +
+          '</div>' +
+          '<form id="loginForm">' +
+            '<div class="mb-3"><label class="form-label small fw-semibold">Correo electrónico</label><input type="email" id="lgEmail" class="form-control" autocomplete="email" required /></div>' +
+            '<div class="mb-3"><label class="form-label small fw-semibold">Contraseña</label><input type="password" id="lgPassword" class="form-control" autocomplete="current-password" required /></div>' +
+            '<div class="mb-3"><label class="form-label small fw-semibold text-secondary">Organización <span class="fw-normal">(opcional)</span></label><input type="text" id="lgSlug" class="form-control form-control-sm" placeholder="ej: gonet, cnt-zamora" value="' + esc(prefillSlug || '') + '" /></div>' +
+            '<div id="lgErr" class="alert alert-danger py-2 px-3 small d-none"></div>' +
+            '<button type="submit" id="btnLgSubmit" class="btn bn-btn-primary w-100 py-2">Ingresar</button>' +
+          '</form>' +
+          '<div class="text-center mt-3"><a href="/" data-link class="small text-secondary text-decoration-none"><i class="bi bi-arrow-left me-1"></i>Volver al inicio</a></div>' +
+        '</div>' +
+      '</div>';
+
+    document.getElementById('loginForm').onsubmit = async function (ev) {
+      ev.preventDefault();
+      const btn = document.getElementById('btnLgSubmit');
+      const err = document.getElementById('lgErr');
+      err.classList.add('d-none');
+      btn.disabled = true;
+      btn.textContent = 'Verificando...';
+      try {
+        const res = await window.BotApi.post('auth_login', {
+          email: document.getElementById('lgEmail').value.trim(),
+          password: document.getElementById('lgPassword').value,
+          slug: document.getElementById('lgSlug').value.trim()
+        }, { anonymous: true });
+
+        window.BotApi.setSession({
+          token: res.token,
+          mfa_state: res.mfa_state,
+          user: res.user,
+          organization: res.organization
+        });
+
+        if (res.mfa_state === 'SETUP_REQUIRED') {
+          window.BotApp.navigate('/mfa/configurar');
+        } else if (res.mfa_state === 'VERIFY_REQUIRED') {
+          window.BotApp.navigate('/mfa/verificar');
+        } else {
+          window.BotApp.navigate(res.user.role === 'platform_owner' ? '/platform' : '/admin');
+        }
+      } catch (e) {
+        err.textContent = e.message;
+        err.classList.remove('d-none');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Ingresar';
+      }
+    };
+  }
+
+  async function renderPublicOrg($app, slug) {
+    $app.innerHTML = '<div class="container py-5 text-center"><div class="spinner-border text-success"></div></div>';
+    try {
+      const res = await window.BotApi.post('public_org', { slug: slug }, { anonymous: true });
+      const org = res.organization;
+      const ind = window.BotI18n.getIndustry(org.rubro);
+      window.BotApp.applyPublicBrandShell(org.brand_primary, org.brand_bg);
+
+      const waHref = org.whatsapp_number
+        ? ('https://wa.me/' + org.whatsapp_number + '?text=' + encodeURIComponent('Hola ' + org.nombre + ', necesito información.'))
+        : '';
+
+      $app.innerHTML =
+        '<div class="container py-5" style="max-width:760px">' +
+          '<div class="bn-card p-4 p-md-5 text-center mb-4">' +
+            (org.logo_url
+              ? '<img src="' + esc(org.logo_url) + '" alt="' + esc(org.nombre) + '" class="rounded-4 shadow-sm mb-3" style="width:92px;height:92px;object-fit:cover" />'
+              : '<div class="d-inline-flex align-items-center justify-content-center rounded-4 mb-3 fs-2 fw-bold" style="width:84px;height:84px;background:var(--brand-accent-bg);color:var(--brand-accent-fg)"><i class="bi ' + esc(ind.icon) + '"></i></div>') +
+            '<h2 class="fw-black mb-1">' + esc(org.nombre) + '</h2>' +
+            '<p class="small text-secondary mb-3">' + esc(org.public_tagline) + ' · ' + esc(ind.label) + '</p>' +
+            '<div class="d-flex flex-wrap justify-content-center gap-2">' +
+              (waHref ? '<a href="' + waHref + '" target="_blank" class="btn bn-brand-btn px-4 py-2"><i class="bi bi-whatsapp me-2"></i>Chatear con el Asistente IA</a>' : '') +
+              '<a href="/login?org=' + encodeURIComponent(org.slug) + '" data-link class="btn bn-brand-outline px-4 py-2"><i class="bi bi-person-badge me-2"></i>Acceso Equipo</a>' +
+            '</div>' +
+          '</div>' +
+          (org.kb_summary && (org.kb_summary.planes || org.kb_summary.cobertura || org.kb_summary.identidad)
+            ? '<div class="row g-3">' +
+                (org.kb_summary.planes ? '<div class="col-md-6"><div class="bn-card p-4 h-100"><h6 class="fw-bold mb-2">Servicios y Tarifas</h6><div class="small text-secondary" style="white-space:pre-line">' + esc(org.kb_summary.planes) + '</div></div></div>' : '') +
+                (org.kb_summary.cobertura ? '<div class="col-md-6"><div class="bn-card p-4 h-100"><h6 class="fw-bold mb-2">Ubicación / Cobertura</h6><div class="small text-secondary" style="white-space:pre-line">' + esc(org.kb_summary.cobertura) + '</div></div></div>' : '') +
+              '</div>'
+            : '') +
+        '</div>';
+    } catch (e) {
+      $app.innerHTML = '<div class="container py-5 text-center"><div class="bn-card p-5" style="max-width:480px;margin:auto"><h4 class="fw-bold mb-2">Organización no encontrada</h4><p class="small text-secondary mb-3">' + esc(e.message) + '</p><a href="/" data-link class="btn bn-btn-primary">Ir al inicio</a></div></div>';
+    }
+  }
+
+  window.BotPublicViews = {
+    renderLanding: renderLanding,
+    renderLogin: renderLogin,
+    renderPublicOrg: renderPublicOrg
+  };
+})();
