@@ -35,6 +35,44 @@
     a.click();
   }
 
+  function showCredentialsModal(opts) {
+  const urlLogin = window.location.origin + '/login' + (opts.slug ? ('?org=' + encodeURIComponent(opts.slug)) : '');
+  const msgLines = [
+    'Hola ' + (opts.nombre || '') + ', tus accesos a ' + (opts.empresa || 'BotNexo') + ' están listos:',
+    '• Enlace de acceso: ' + urlLogin,
+    '• Correo: ' + (opts.email || ''),
+    opts.tempPassword ? ('• Contraseña temporal: ' + opts.tempPassword) : '• Contraseña: (usa tu contraseña actual)',
+    'Al ingresar, configura tu código de seguridad (MFA) y cambia tu contraseña en Seguridad.'
+  ];
+  const fullMsg = msgLines.join('\n');
+
+  window.BotApp.openModal(
+    opts.title || 'Accesos generados',
+    '<div class="text-center mb-3">' +
+      '<div class="d-inline-flex align-items-center justify-content-center rounded-circle bg-success-subtle text-success mb-2" style="width:48px;height:48px"><i class="bi bi-check-lg fs-4"></i></div>' +
+      '<h6 class="fw-bold mb-0">' + esc(opts.subtitle || 'Operación completada') + '</h6>' +
+    '</div>' +
+    '<div class="bn-stat-box small mb-3">' +
+      '<div class="d-flex justify-content-between py-1 border-bottom"><span class="text-secondary">Enlace:</span><span class="font-monospace text-truncate ms-2">' + esc(urlLogin) + '</span></div>' +
+      '<div class="d-flex justify-content-between py-1 border-bottom"><span class="text-secondary">Correo:</span><strong>' + esc(opts.email || '-') + '</strong></div>' +
+      '<div class="d-flex justify-content-between py-1"><span class="text-secondary">Contraseña:</span>' +
+        (opts.tempPassword
+          ? '<code class="fw-bold text-success fs-6">' + esc(opts.tempPassword) + '</code>'
+          : '<span class="text-secondary">Conserva su clave actual</span>') +
+      '</div>' +
+    '</div>' +
+    '<div class="small text-secondary"><i class="bi bi-info-circle me-1"></i>Guarda o envía estos datos ahora; por seguridad la contraseña no volverá a mostrarse.</div>',
+    '<button type="button" class="btn btn-outline-success btn-sm fw-semibold" id="btnCopyCredsMsg"><i class="bi bi-clipboard me-1"></i>Copiar mensaje de bienvenida</button>' +
+    '<button type="button" class="btn bn-btn-primary btn-sm" data-bs-dismiss="modal">Listo</button>'
+  );
+
+  document.getElementById('btnCopyCredsMsg').onclick = function () {
+    navigator.clipboard.writeText(fullMsg).then(function () {
+      window.BotApp.toast('Mensaje de accesos copiado al portapapeles.');
+    });
+  };
+}
+
   // ============================================================================
   // A. PANEL CREADOR (/platform)
   // ============================================================================
@@ -198,9 +236,22 @@
           await window.BotApi.post('platform_update_request', { solicitud_id: fromReq.solicitud_id, estado: 'APROBADA' });
         }
         window.BotApp.closeModal();
-        const pwdMsg = res.owner && res.owner.temp_password ? (' | Clave temporal Owner: ' + res.owner.temp_password) : '';
-        alert('Organización creada con éxito.' + pwdMsg);
         if (onDone) onDone();
+        if (res.owner && res.owner.email) {
+          setTimeout(function () {
+            showCredentialsModal({
+              title: 'Organización creada con éxito',
+              subtitle: res.organization.nombre + ' (' + res.organization.slug + ')',
+              empresa: res.organization.nombre,
+              slug: res.organization.slug,
+              nombre: res.owner.nombre,
+              email: res.owner.email,
+              tempPassword: res.owner.temp_password || ''
+            });
+          }, 250);
+        } else {
+          window.BotApp.toast('Organización creada con éxito.');
+        }
       } catch (e) {
         btn.disabled = false;
         btn.textContent = 'Crear Organización';
@@ -805,20 +856,35 @@
         document.getElementById('mmAct').value = m.activo ? 'SI' : 'NO';
       }
       document.getElementById('btnSaveMem').onclick = async function () {
+        const payloadNombre = document.getElementById('mmNom').value.trim();
+        const payloadEmail = document.getElementById('mmMail').value.trim();
         try {
           const r = await window.BotApi.post('org_save_member', {
             org_id: orgData.organization.org_id,
-            nombre: document.getElementById('mmNom').value.trim(),
+            nombre: payloadNombre,
             puesto: document.getElementById('mmPue').value.trim(),
-            email: document.getElementById('mmMail').value.trim(),
+            email: payloadEmail,
             role: document.getElementById('mmRol').value,
             activo: document.getElementById('mmAct').value === 'SI',
             password: document.getElementById('mmPwd').value.trim()
           });
           window.BotApp.closeModal();
-          if (r.temp_password) alert('Colaborador creado. Contraseña temporal: ' + r.temp_password);
-          window.BotApp.toast('Equipo actualizado.');
           renderOrgAdmin($app);
+          if (r.temp_password) {
+            setTimeout(function () {
+              showCredentialsModal({
+                title: 'Colaborador creado',
+                subtitle: payloadNombre || 'Nuevo miembro',
+                empresa: orgData.organization.nombre,
+                slug: orgData.organization.slug,
+                nombre: payloadNombre,
+                email: payloadEmail,
+                tempPassword: r.temp_password
+              });
+            }, 250);
+          } else {
+            window.BotApp.toast('Equipo actualizado.');
+          }
         } catch (e) { window.BotApp.toast('Error: ' + e.message); }
       };
     };
