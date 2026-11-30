@@ -10,7 +10,7 @@
 
   const AI_PRESETS = {
     openai: ['gpt-4o-mini', 'gpt-4.1-mini', 'gpt-4o'],
-    gemini: ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-pro'],
+    gemini: ['gemini-3.8-flash', 'gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-pro-latest'],
     claude: ['claude-3-5-haiku-latest', 'claude-3-7-sonnet-latest', 'claude-sonnet-4-20250514']
   };
 
