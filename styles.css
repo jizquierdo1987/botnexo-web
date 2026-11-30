@@ -275,10 +275,15 @@ body.public-brand-shell {
 .bn-bot-clamp {
   display: -webkit-box;
   -webkit-line-clamp: 4;
+  line-clamp: 4;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.bn-bot-clamp.expanded { display: block; -webkit-line-clamp: unset; }
+.bn-bot-clamp.expanded {
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+}
 
 .bn-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
 .bn-map-chip {
