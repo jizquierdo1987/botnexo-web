@@ -1323,10 +1323,18 @@
       b.onclick = async function () {
         const cmd = b.getAttribute('data-bot-cmd');
         if (cmd === 'CERRAR_SESION' && !confirm('¿Cerrar la sesión de WhatsApp y generar un nuevo QR?')) return;
+        const prevText = b.textContent;
+        b.disabled = true;
+        b.textContent = 'Aplicando...';
         try {
           const r = await window.BotApi.post('org_bot_command', { org_id: orgData.organization.org_id, command: cmd }, { useTenantShard: true });
           window.BotApp.toast(r.message);
-        } catch (e) { window.BotApp.toast('Error: ' + e.message); }
+          await renderOrgAdmin($app);
+        } catch (e) {
+          b.disabled = false;
+          b.textContent = prevText;
+          window.BotApp.toast('Error: ' + e.message);
+        }
       };
     });
 
