@@ -721,62 +721,72 @@
   }
 
   function renderTabMarca($el, $app) {
-    const org = orgData.organization;
-    const mail = orgData.mail_byok || {};
-    let pendingLogoB64 = '';
+  const org = orgData.organization;
+  const sys = orgData.system || {};
+  const mail = orgData.mail_byok || {};
+  const linkedWa = String(sys.numero_vinculado || '').replace(/[^\d]/g, '');
+  const displayWa = linkedWa || String(org.whatsapp_number || '').replace(/[^\d]/g, '');
+  let pendingLogoB64 = '';
 
-    $el.innerHTML =
-      '<div class="row g-4">' +
-        '<div class="col-lg-6"><div class="bn-card p-4 h-100">' +
-          '<h6 class="fw-bold mb-3"><i class="bi bi-palette me-1 text-success"></i>Identidad White-Label y Logo</h6>' +
-          '<div class="mb-3 small"><label class="form-label fw-semibold">Nombre comercial</label><input id="brNombre" class="form-control form-control-sm" value="' + esc(org.nombre) + '" /></div>' +
-          '<div class="mb-3 small"><label class="form-label fw-semibold">Eslogan público</label><input id="brTagline" class="form-control form-control-sm" value="' + esc(org.public_tagline) + '" /></div>' +
-          '<div class="mb-3 small"><label class="form-label fw-semibold">WhatsApp oficial del Bot</label><input id="brWa" class="form-control form-control-sm" value="' + esc(org.whatsapp_number) + '" /></div>' +
-          '<div class="row g-2 mb-3 small">' +
-            '<div class="col-6"><label class="form-label fw-semibold">Color primario</label><input type="color" id="brPrimary" class="form-control form-control-color w-100" value="' + esc(org.brand_primary || '#10b981') + '" /></div>' +
-            '<div class="col-6"><label class="form-label fw-semibold">Fondo público</label><input type="color" id="brBg" class="form-control form-control-color w-100" value="' + esc(org.brand_bg || '#f8fafc') + '" /></div>' +
-          '</div>' +
-          '<div class="mb-3 small"><label class="form-label fw-semibold">Subir Logo (PNG/JPG — se comprime automáticamente a 512px)</label><input type="file" id="brLogoFile" accept="image/*" class="form-control form-control-sm" /></div>' +
-          '<button class="btn bn-btn-primary btn-sm w-100" id="btnSaveBrand">Guardar Marca</button>' +
-        '</div></div>' +
-        '<div class="col-lg-6"><div class="bn-card p-4 h-100">' +
-          '<h6 class="fw-bold mb-3"><i class="bi bi-envelope-paper me-1 text-primary"></i>Correo Propio BYOK (Brevo / Resend)</h6>' +
-          '<p class="small text-secondary">Configura tu propia API de correo (sin consumir la cuota diaria de Gmail). Clave actual: <strong>' + (mail.configured ? esc(mail.key_masked) : 'No configurada') + '</strong></p>' +
-          '<button class="btn btn-outline-primary btn-sm" id="btnOpenOrgMail">Configurar Correo BYOK</button>' +
-        '</div></div>' +
-      '</div>';
+  const waBadge = linkedWa
+    ? '<span class="badge text-bg-success ms-1">Sincronizado por QR</span>'
+    : '<span class="badge text-bg-secondary ms-1">Pendiente de vincular QR</span>';
 
-    document.getElementById('brLogoFile').onchange = async function (ev) {
-      const f = ev.target.files && ev.target.files[0];
-      if (!f) return;
-      try {
-        const comp = await window.BotApi.compressImageFile(f, 512, '#ffffff');
-        pendingLogoB64 = comp.base64;
-        window.BotApp.toast('Logo optimizado (' + comp.width + 'x' + comp.height + 'px). Pulsa Guardar Marca.');
-      } catch (e) { window.BotApp.toast(e.message); }
-    };
+  $el.innerHTML =
+    '<div class="row g-4">' +
+      '<div class="col-lg-6"><div class="bn-card p-4 h-100">' +
+        '<h6 class="fw-bold mb-3"><i class="bi bi-palette me-1 text-success"></i>Identidad White-Label y Logo</h6>' +
+        '<div class="mb-3 small"><label class="form-label fw-semibold">Nombre comercial</label><input id="brNombre" class="form-control form-control-sm" value="' + esc(org.nombre) + '" /></div>' +
+        '<div class="mb-3 small"><label class="form-label fw-semibold">Eslogan público</label><input id="brTagline" class="form-control form-control-sm" value="' + esc(org.public_tagline) + '" /></div>' +
+        '<div class="mb-3 small">' +
+          '<label class="form-label fw-semibold d-flex align-items-center">WhatsApp oficial del Bot' + waBadge + '</label>' +
+          '<input id="brWa" class="form-control form-control-sm font-monospace" value="' + esc(displayWa ? ('+' + displayWa) : '') + '" placeholder="Se completará automáticamente al escanear el QR" readonly disabled />' +
+          '<div class="form-text">Se toma automáticamente del número conectado en <strong>Conexión QR y Motor IA</strong> para que el portal público siempre apunte al bot activo.</div>' +
+        '</div>' +
+        '<div class="row g-2 mb-3 small">' +
+          '<div class="col-6"><label class="form-label fw-semibold">Color primario</label><input type="color" id="brPrimary" class="form-control form-control-color w-100" value="' + esc(org.brand_primary || '#10b981') + '" /></div>' +
+          '<div class="col-6"><label class="form-label fw-semibold">Fondo público</label><input type="color" id="brBg" class="form-control form-control-color w-100" value="' + esc(org.brand_bg || '#f8fafc') + '" /></div>' +
+        '</div>' +
+        '<div class="mb-3 small"><label class="form-label fw-semibold">Subir Logo (PNG/JPG — se comprime automáticamente a 512px)</label><input type="file" id="brLogoFile" accept="image/*" class="form-control form-control-sm" /></div>' +
+        '<button class="btn bn-btn-primary btn-sm w-100" id="btnSaveBrand">Guardar Marca</button>' +
+      '</div></div>' +
+      '<div class="col-lg-6"><div class="bn-card p-4 h-100">' +
+        '<h6 class="fw-bold mb-3"><i class="bi bi-envelope-paper me-1 text-primary"></i>Correo Propio BYOK (Brevo / Resend)</h6>' +
+        '<p class="small text-secondary">Configura tu propia API de correo (sin consumir la cuota diaria de Gmail). Clave actual: <strong>' + (mail.configured ? esc(mail.key_masked) : 'No configurada') + '</strong></p>' +
+        '<button class="btn btn-outline-primary btn-sm" id="btnOpenOrgMail">Configurar Correo BYOK</button>' +
+      '</div></div>' +
+    '</div>';
 
-    document.getElementById('btnSaveBrand').onclick = async function () {
-      try {
-        const r = await window.BotApi.post('org_update_branding', {
-          org_id: org.org_id,
-          nombre: document.getElementById('brNombre').value.trim(),
-          public_tagline: document.getElementById('brTagline').value.trim(),
-          whatsapp_number: document.getElementById('brWa').value.trim(),
-          brand_primary: document.getElementById('brPrimary').value,
-          brand_bg: document.getElementById('brBg').value,
-          logo_base64: pendingLogoB64,
-          logo_mime: 'image/png'
-        }, { useTenantShard: true });
-        window.BotApp.toast(r.message);
-        renderOrgAdmin($app);
-      } catch (e) { window.BotApp.toast('Error: ' + e.message); }
-    };
+  document.getElementById('brLogoFile').onchange = async function (ev) {
+    const f = ev.target.files && ev.target.files[0];
+    if (!f) return;
+    try {
+      const comp = await window.BotApi.compressImageFile(f, 512, '#ffffff');
+      pendingLogoB64 = comp.base64;
+      window.BotApp.toast('Logo optimizado (' + comp.width + 'x' + comp.height + 'px). Pulsa Guardar Marca.');
+    } catch (e) { window.BotApp.toast(e.message); }
+  };
 
-    document.getElementById('btnOpenOrgMail').onclick = function () {
-      openMailByokModal(mail, org.org_id, function () { renderOrgAdmin($app); });
-    };
-  }
+  document.getElementById('btnSaveBrand').onclick = async function () {
+    try {
+      const r = await window.BotApi.post('org_update_branding', {
+        org_id: org.org_id,
+        nombre: document.getElementById('brNombre').value.trim(),
+        public_tagline: document.getElementById('brTagline').value.trim(),
+        brand_primary: document.getElementById('brPrimary').value,
+        brand_bg: document.getElementById('brBg').value,
+        logo_base64: pendingLogoB64,
+        logo_mime: 'image/png'
+      }, { useTenantShard: true });
+      window.BotApp.toast(r.message);
+      renderOrgAdmin($app);
+    } catch (e) { window.BotApp.toast('Error: ' + e.message); }
+  };
+
+  document.getElementById('btnOpenOrgMail').onclick = function () {
+    openMailByokModal(mail, org.org_id, function () { renderOrgAdmin($app); });
+  };
+}
 
   function openMailByokModal(cfg, scope, onDone) {
     window.BotApp.openModal(
