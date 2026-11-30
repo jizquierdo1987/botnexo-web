@@ -1313,7 +1313,10 @@
           '<div class="col-md-4"><label class="form-label fw-semibold">Modelo</label><select id="byokMod" class="form-select form-select-sm"></select></div>' +
           '<div class="col-12"><label class="form-label fw-semibold">API Key <span class="text-secondary fw-normal">(' + (ai.key_configured ? ('Guardada: ' + esc(ai.key_masked)) : 'Sin clave guardada') + ')</span></label>' +
             '<div class="input-group input-group-sm"><input type="password" id="byokKey" class="form-control font-monospace" placeholder="Pega nueva API Key (vacío mantiene la actual)" /><button class="btn btn-outline-primary" type="button" id="btnTestByok">Probar Conexión</button></div></div>' +
-          '<div class="col-12 d-flex justify-content-end gap-2"><button class="btn bn-btn-primary btn-sm" id="btnSaveByok">Guardar Motor IA y Aplicar</button></div>' +
+          '<div class="col-12 d-flex flex-wrap justify-content-end gap-2">' +
+            (ai.key_configured ? '<button class="btn btn-outline-danger btn-sm" id="btnClearByok"><i class="bi bi-trash3 me-1"></i>Eliminar API Key</button>' : '') +
+            '<button class="btn bn-btn-primary btn-sm" id="btnSaveByok">Guardar Motor IA y Aplicar</button>' +
+          '</div>' +
         '</div></div>' : '');
 
     $el.querySelectorAll('[data-bot-cmd]').forEach(function (b) {
@@ -1352,6 +1355,26 @@
       };
 
       document.getElementById('btnSaveByok').onclick = async function () {
+        const btnClear = document.getElementById('btnClearByok');
+        if (btnClear) {
+          btnClear.onclick = async function () {
+            const msg = soloByok
+              ? '¿Eliminar tu API Key guardada? El asistente IA se detendrá (consumo $0) y solo responderá los comandos directos hasta que ingreses una nueva clave.'
+              : '¿Eliminar tu API Key propia y volver al Plan del Servidor?';
+            if (!confirm(msg)) return;
+            try {
+              const r = await window.BotApi.post('org_save_ai_byok', {
+                org_id: orgData.organization.org_id,
+                modo: soloByok ? 'PROPIA' : 'SERVIDOR',
+                proveedor: pSel.value,
+                modelo: mSel.value,
+                clearKey: true
+              }, { useTenantShard: true });
+              window.BotApp.toast(r.message);
+              renderOrgAdmin($app);
+            } catch (e) { window.BotApp.toast('Error: ' + e.message); }
+          };
+        }
         try {
           const r = await window.BotApi.post('org_save_ai_byok', {
             org_id: orgData.organization.org_id,
