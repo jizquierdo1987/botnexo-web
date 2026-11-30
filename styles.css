@@ -144,20 +144,50 @@ body.public-brand-shell {
 }
 
 .bn-brand-btn {
-  background: var(--brand-accent-bg);
+  --bs-btn-bg: var(--brand-accent-bg);
+  --bs-btn-border-color: var(--brand-accent-bg);
+  --bs-btn-color: var(--brand-accent-fg);
+  --bs-btn-hover-bg: var(--brand-accent-bg);
+  --bs-btn-hover-border-color: var(--brand-accent-bg);
+  --bs-btn-hover-color: var(--brand-accent-fg);
+  --bs-btn-active-bg: var(--brand-accent-bg);
+  --bs-btn-active-border-color: var(--brand-accent-bg);
+  --bs-btn-active-color: var(--brand-accent-fg);
+  background-color: var(--brand-accent-bg);
   border-color: var(--brand-accent-bg);
   color: var(--brand-accent-fg);
   font-weight: 700;
   border-radius: 0.75rem;
+  transition: filter 0.15s ease;
 }
-.bn-brand-btn:hover { opacity: 0.92; color: var(--brand-accent-fg); }
+.bn-brand-btn:hover,
+.bn-brand-btn:focus-visible,
+.bn-brand-btn:active {
+  background-color: var(--brand-accent-bg) !important;
+  border-color: var(--brand-accent-bg) !important;
+  color: var(--brand-accent-fg) !important;
+  filter: brightness(0.9);
+}
 
 .bn-brand-outline {
+  --bs-btn-color: var(--brand-accent-bg);
+  --bs-btn-border-color: var(--brand-accent-bg);
+  --bs-btn-hover-bg: var(--brand-accent-bg);
+  --bs-btn-hover-border-color: var(--brand-accent-bg);
+  --bs-btn-hover-color: var(--brand-accent-fg);
   border: 1.5px solid var(--brand-accent-bg);
   color: var(--brand-accent-bg);
-  background: transparent;
+  background-color: transparent;
   font-weight: 700;
   border-radius: 0.75rem;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.bn-brand-outline:hover,
+.bn-brand-outline:focus-visible,
+.bn-brand-outline:active {
+  background-color: var(--brand-accent-bg) !important;
+  border-color: var(--brand-accent-bg) !important;
+  color: var(--brand-accent-fg) !important;
 }
 
 .bn-pill-tab {

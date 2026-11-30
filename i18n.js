@@ -164,7 +164,7 @@
     const p = primaryHex || '#10b981';
     const b = bgHex || '#f8fafc';
     // Si el color primario tiene contraste < 2.6 contra el fondo (ej. blanco sobre claro), usar fallback legible
-    if (contrastRatio(p, b) < 2.6) {
+    if (contrastRatio(p, b) < 1.8) {
       const fallback = relLuminance(b) > 0.5 ? '#0f172a' : '#10b981';
       return { bg: fallback, fg: contrastFor(fallback) };
     }
