@@ -526,64 +526,733 @@
     });
   }
 
-  function renderTabChats($el, $app) {
-    const rows = orgData.tables.conversaciones || [];
-    const html = rows.slice(0, 100).map(function (c, idx) {
-      return '<tr>' +
-        '<td class="small text-nowrap"><div class="fw-semibold">' + esc(c.telefono) + '</div><div class="text-secondary">' + esc(c.fecha) + '</div></td>' +
-        '<td class="small">' + esc(c.mensaje_cliente) + '</td>' +
-        '<td class="small text-secondary" style="white-space:pre-line;max-width:340px">' + esc(c.respuesta_bot) + '</td>' +
-        '<td class="small"><span class="badge text-bg-light border">' + esc(c.accion_ia) + '</span>' + (c.estado_seguimiento ? '<div class="text-success mt-1">' + esc(c.estado_seguimiento) + '</div>' : '') + '</td>' +
-        '<td class="text-end"><button class="btn btn-dark btn-sm py-0 px-2" data-ch-idx="' + idx + '">Seguimiento</button></td></tr>';
-    }).join('') || '<tr><td colspan="5" class="text-center text-secondary py-4 small">Sin conversaciones registradas.</td></tr>';
+  // ============================================================================
+  // HELPERS UX PARA CONVERSACIONES IA Y MAPA GPS
+  // ============================================================================
+  const chatFilterState = {
+    query: '',
+    category: 'todas',
+    status: 'todos',
+    phone: 'todos',
+    dateFrom: '',
+    dateTo: '',
+    viewMode: 'hilos', // 'hilos' | 'tabla'
+    selectedPhone: ''
+  };
 
-    $el.innerHTML =
-      '<div class="d-flex justify-content-between align-items-center mb-3"><h6 class="fw-bold mb-0">Historial de Conversaciones IA</h6><button class="btn btn-outline-secondary btn-sm" id="btnExpChats"><i class="bi bi-download me-1"></i>Exportar CSV</button></div>' +
-      '<div class="bn-card p-0 overflow-hidden"><div class="table-responsive"><table class="table table-hover align-middle mb-0"><thead class="small text-secondary"><tr><th>Teléfono / Fecha</th><th>Cliente</th><th>Bot</th><th>Acción</th><th class="text-end">Gestionar</th></tr></thead><tbody>' + html + '</tbody></table></div></div>';
+  const mapFilterState = {
+    query: '',
+    status: 'todos',
+    dateFrom: '',
+    dateTo: '',
+    types: { Ventas: true, Reparaciones: true, Agente: true },
+    basemap: 'streets' // 'streets' | 'satellite'
+  };
 
-    document.getElementById('btnExpChats').onclick = function () { exportCsvUtf8Bom(orgData.organization.slug + '_conversaciones.csv', rows); };
-    $el.querySelectorAll('[data-ch-idx]').forEach(function (b) {
-      b.onclick = function () {
-        const c = rows[Number(b.getAttribute('data-ch-idx'))];
-        window.BotApp.openModal(
-          'Seguimiento — ' + c.telefono,
-          '<div class="mb-3 small"><label class="form-label fw-semibold">Estado</label><select id="mChSt" class="form-select form-select-sm"><option>Contactado</option><option>Convertido</option><option>Resuelto por IA</option><option>Descartado</option></select></div>' +
-          '<div class="small"><label class="form-label fw-semibold">Nota interna</label><textarea id="mChNota" rows="3" class="form-control form-control-sm">' + esc(c.nota_seguimiento || '') + '</textarea></div>',
-          '<button class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button><button class="btn bn-btn-primary btn-sm" id="mChSave">Guardar</button>'
-        );
-        document.getElementById('mChSave').onclick = async function () {
-          try {
-            await window.BotApi.post('org_manage_conversation', {
-              org_id: orgData.organization.org_id,
-              rowNumber: c._rowNumber,
-              estado: document.getElementById('mChSt').value,
-              nota: document.getElementById('mChNota').value
-            }, { useTenantShard: true });
-            window.BotApp.closeModal();
-            window.BotApp.toast('Seguimiento guardado.');
-            renderOrgAdmin($app);
-          } catch (e) { window.BotApp.toast('Error: ' + e.message); }
-        };
-      };
-    });
+  function parseDateToYmd(str) {
+    const s = String(str || '').trim();
+    const dmy = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (dmy) return dmy[3] + '-' + dmy[2].padStart(2, '0') + '-' + dmy[1].padStart(2, '0');
+    const ymd = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (ymd) return ymd[1] + '-' + ymd[2].padStart(2, '0') + '-' + ymd[3].padStart(2, '0');
+    return '';
   }
 
+  function formatWaHtml(text) {
+    return esc(text || '')
+      .replace(/^#{1,6}\s+(.+)$/gm, '<strong>$1</strong>')
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s.,;:!?)]|$)/g, '$1<strong>$2</strong>')
+      .replace(/\n/g, '<br>');
+  }
+
+  function classifyConversation(c) {
+    const act = String(c.accion_ia || '').toLowerCase();
+    const txt = (String(c.mensaje_cliente || '') + ' ' + String(c.respuesta_bot || '')).toLowerCase();
+    if (act.indexOf('contrat') !== -1 || act.indexOf('venta') !== -1 || act.indexOf('cita') !== -1) {
+      return { key: 'ventas', derived: true };
+    }
+    if (act.indexOf('soporte') !== -1 || act.indexOf('repara') !== -1) {
+      return { key: 'soporte', derived: true };
+    }
+    if (act.indexOf('asesor') !== -1 || act.indexOf('agente') !== -1) {
+      return { key: 'agente', derived: true };
+    }
+    if (/(contratar|plan|planes|megas|mbps|tarifa|precio|instalaci|cobertura|cita|agendar|pedido|comprar)/.test(txt)) {
+      return { key: 'ventas', derived: false };
+    }
+    if (/(sin internet|falla|daño|dano|luz roja|los|lento|lentitud|soporte|reparaci|averia|avería|no funciona|router|ont)/.test(txt)) {
+      return { key: 'soporte', derived: false };
+    }
+    if (/(asesor|agente|humano|factura|reclamo|reconexi|titular)/.test(txt)) {
+      return { key: 'agente', derived: false };
+    }
+    return { key: 'general', derived: false };
+  }
+
+  function getCategoryMeta(catKey, ind) {
+    const q = (ind && ind.queues) || { Ventas: 'Ventas', Reparaciones: 'Soporte', Agente: 'Asesor Humano' };
+    const map = {
+      ventas: { label: q.Ventas, color: '#10b981', badgeCls: 'bn-cat-ventas', icon: 'bi-cart-check' },
+      soporte: { label: q.Reparaciones, color: '#ef4444', badgeCls: 'bn-cat-soporte', icon: 'bi-tools' },
+      agente: { label: q.Agente, color: '#f59e0b', badgeCls: 'bn-cat-agente', icon: 'bi-headset' },
+      general: { label: 'General IA', color: '#3b82f6', badgeCls: 'bn-cat-general', icon: 'bi-robot' }
+    };
+    return map[catKey] || map.general;
+  }
+
+  function parseCleanCoord(val, maxAbs) {
+    const raw = String(val ?? '').trim();
+    if (!raw || raw.toLowerCase().indexOf('no proporcion') !== -1) return null;
+    const dotCount = (raw.match(/\./g) || []).length;
+    const commaCount = (raw.match(/,/g) || []).length;
+    if (dotCount > 1 || commaCount > 1 || (dotCount >= 1 && commaCount >= 1)) return null;
+    const n = Number(raw.replace(',', '.'));
+    if (!Number.isFinite(n) || Math.abs(n) > maxAbs) return null;
+    return n;
+  }
+
+  function buildEnrichedMapPoints() {
+    const tables = (orgData && orgData.tables) || {};
+    const out = [];
+    const seen = new Set();
+
+    const pushFromTable = function (arr, type) {
+      (arr || []).forEach(function (it, idx) {
+        const lat = parseCleanCoord(it.latitud, 90);
+        const lng = parseCleanCoord(it.longitud, 180);
+        if (lat === null || lng === null || (lat === 0 && lng === 0)) return;
+        const phone = String(it.contacto || it.contacto_adicional || it.telefono || '').trim();
+        const key = type + '|' + (it._rowNumber || idx) + '|' + lat.toFixed(5) + '|' + lng.toFixed(5);
+        if (seen.has(key)) return;
+        seen.add(key);
+        out.push({
+          id: key,
+          type: type,
+          lat: lat,
+          lng: lng,
+          nombre: it.nombre || 'Sin nombre',
+          telefono: phone,
+          fecha: it.fecha || '',
+          ymd: parseDateToYmd(it.fecha),
+          direccion: it.direccion || '',
+          detalle: (it.plan_interes ? (it.plan_interes + (it.observaciones ? ' — ' + it.observaciones : '')) : (it.observaciones || '')),
+          estado: it.estado || it.status || 'Pendiente',
+          atendido: it.atendido || it.usuario || ''
+        });
+      });
+    };
+
+    pushFromTable(tables.ventas, 'Ventas');
+    pushFromTable(tables.reparaciones, 'Reparaciones');
+    pushFromTable(tables.agente, 'Agente');
+
+    if (!out.length && Array.isArray(orgData && orgData.map_points)) {
+      orgData.map_points.forEach(function (pt, idx) {
+        const lat = parseCleanCoord(pt.lat, 90);
+        const lng = parseCleanCoord(pt.lng, 180);
+        if (lat === null || lng === null) return;
+        out.push({
+          id: pt.type + '|' + idx,
+          type: pt.type,
+          lat: lat,
+          lng: lng,
+          nombre: pt.nombre || 'Sin nombre',
+          telefono: pt.telefono || '',
+          fecha: pt.fecha || '',
+          ymd: parseDateToYmd(pt.fecha),
+          direccion: pt.direccion || '',
+          detalle: pt.detalle || '',
+          estado: pt.estado || 'Pendiente',
+          atendido: pt.atendido || ''
+        });
+      });
+    }
+    return out;
+  }
+
+  function isClosedStatus(st) {
+    const s = String(st || '').toLowerCase();
+    return s.indexOf('atendid') !== -1 || s.indexOf('cerrad') !== -1 || s.indexOf('instalad') !== -1 || s.indexOf('descart') !== -1;
+  }
+
+  // ============================================================================
+  // CONVERSACIONES IA (UX OPTIMIZADA: FILTROS + HILOS CHAT + TABLA)
+  // ============================================================================
+  function renderTabChats($el, $app) {
+    const ind = window.BotI18n.getIndustry(orgData.organization.rubro);
+    const allRows = (orgData.tables.conversaciones || []).map(function (c, i) {
+      const cls = classifyConversation(c);
+      return Object.assign({}, c, {
+        _idx: i,
+        _ymd: parseDateToYmd(c.fecha),
+        _cat: cls.key,
+        _derived: cls.derived
+      });
+    });
+
+    const phoneCounts = {};
+    allRows.forEach(function (c) {
+      const p = String(c.telefono || 'Sin número').trim();
+      phoneCounts[p] = (phoneCounts[p] || 0) + 1;
+    });
+    const phoneList = Object.keys(phoneCounts);
+
+    const catOptions = [
+      { id: 'todas', label: 'Todas las categorías' },
+      { id: 'ventas', label: ind.queues.Ventas },
+      { id: 'soporte', label: ind.queues.Reparaciones },
+      { id: 'agente', label: ind.queues.Agente },
+      { id: 'general', label: 'General IA' }
+    ];
+
+    $el.innerHTML =
+      '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">' +
+        '<div><h6 class="fw-bold mb-0"><i class="bi bi-chat-dots-fill text-success me-1"></i>Centro de Conversaciones IA</h6><div class="small text-secondary">Filtra por fecha, intención, cliente o seguimiento</div></div>' +
+        '<div class="d-flex flex-wrap align-items-center gap-2">' +
+          '<div class="btn-group btn-group-sm" role="group">' +
+            '<button type="button" class="btn ' + (chatFilterState.viewMode === 'hilos' ? 'btn-dark' : 'btn-outline-secondary') + '" id="btnChViewHilos"><i class="bi bi-chat-left-text me-1"></i>Hilos por Cliente</button>' +
+            '<button type="button" class="btn ' + (chatFilterState.viewMode === 'tabla' ? 'btn-dark' : 'btn-outline-secondary') + '" id="btnChViewTabla"><i class="bi bi-table me-1"></i>Tabla</button>' +
+          '</div>' +
+          '<button class="btn btn-outline-secondary btn-sm" id="btnExpChats"><i class="bi bi-download me-1"></i>CSV Filtrado</button>' +
+        '</div>' +
+      '</div>' +
+
+      '<div class="bn-card p-3 mb-3">' +
+        '<div class="row g-2 align-items-end small">' +
+          '<div class="col-md-3">' +
+            '<label class="form-label fw-semibold mb-1">Buscar cliente o texto</label>' +
+            '<div class="input-group input-group-sm">' +
+              '<span class="input-group-text"><i class="bi bi-search"></i></span>' +
+              '<input type="text" id="chSearch" class="form-control" placeholder="Teléfono, plan, sector..." value="' + esc(chatFilterState.query) + '" />' +
+            '</div>' +
+          '</div>' +
+          '<div class="col-6 col-md-2">' +
+            '<label class="form-label fw-semibold mb-1">Tipo / Servicio</label>' +
+            '<select id="chCat" class="form-select form-select-sm">' +
+              catOptions.map(function (o) {
+                return '<option value="' + o.id + '"' + (chatFilterState.category === o.id ? ' selected' : '') + '>' + esc(o.label) + '</option>';
+              }).join('') +
+            '</select>' +
+          '</div>' +
+          '<div class="col-6 col-md-2">' +
+            '<label class="form-label fw-semibold mb-1">Cliente</label>' +
+            '<select id="chPhone" class="form-select form-select-sm">' +
+              '<option value="todos">Todos (' + phoneList.length + ')</option>' +
+              phoneList.map(function (p) {
+                return '<option value="' + esc(p) + '"' + (chatFilterState.phone === p ? ' selected' : '') + '>' + esc(p) + ' (' + phoneCounts[p] + ')</option>';
+              }).join('') +
+            '</select>' +
+          '</div>' +
+          '<div class="col-6 col-md-2">' +
+            '<label class="form-label fw-semibold mb-1">Seguimiento</label>' +
+            '<select id="chStatus" class="form-select form-select-sm">' +
+              '<option value="todos">Todos</option>' +
+              '<option value="pendiente">Sin gestionar</option>' +
+              '<option value="Contactado">Contactado</option>' +
+              '<option value="Convertido">Convertido</option>' +
+              '<option value="Resuelto por IA">Resuelto por IA</option>' +
+              '<option value="Descartado">Descartado</option>' +
+            '</select>' +
+          '</div>' +
+          '<div class="col-6 col-md-3">' +
+            '<label class="form-label fw-semibold mb-1">Fecha (Desde / Hasta)</label>' +
+            '<div class="input-group input-group-sm">' +
+              '<input type="date" id="chFrom" class="form-control" value="' + esc(chatFilterState.dateFrom) + '" />' +
+              '<input type="date" id="chTo" class="form-control" value="' + esc(chatFilterState.dateTo) + '" />' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2 pt-2 border-top">' +
+          '<div class="d-flex flex-wrap gap-1" id="chQuickDates">' +
+            '<button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" data-qdate="hoy">Hoy</button>' +
+            '<button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" data-qdate="7d">7 días</button>' +
+            '<button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" data-qdate="30d">30 días</button>' +
+            '<button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" data-qdate="todo">Todo</button>' +
+          '</div>' +
+          '<div class="d-flex align-items-center gap-2 small" id="chFilterSummary"></div>' +
+        '</div>' +
+      '</div>' +
+      '<div id="chatsResults"></div>';
+
+    document.getElementById('chStatus').value = chatFilterState.status;
+
+    let lastFiltered = [];
+
+    function openFollowUpModal(c) {
+      window.BotApp.openModal(
+        'Seguimiento — ' + c.telefono,
+        '<div class="bn-stat-box small mb-3">' +
+          '<div class="text-secondary mb-1"><strong>Cliente (' + esc(c.fecha) + '):</strong> ' + esc(c.mensaje_cliente) + '</div>' +
+          '<div class="text-secondary"><strong>Acción IA:</strong> ' + esc(c.accion_ia) + '</div>' +
+        '</div>' +
+        '<div class="mb-3 small"><label class="form-label fw-semibold">Estado</label><select id="mChSt" class="form-select form-select-sm"><option>Contactado</option><option>Convertido</option><option>Resuelto por IA</option><option>Descartado</option></select></div>' +
+        '<div class="small"><label class="form-label fw-semibold">Nota interna</label><textarea id="mChNota" rows="3" class="form-control form-control-sm">' + esc(c.nota_seguimiento || '') + '</textarea></div>',
+        '<button class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button><button class="btn bn-btn-primary btn-sm" id="mChSave">Guardar</button>'
+      );
+      if (c.estado_seguimiento) document.getElementById('mChSt').value = c.estado_seguimiento;
+      document.getElementById('mChSave').onclick = async function () {
+        try {
+          await window.BotApi.post('org_manage_conversation', {
+            org_id: orgData.organization.org_id,
+            rowNumber: c._rowNumber,
+            estado: document.getElementById('mChSt').value,
+            nota: document.getElementById('mChNota').value
+          }, { useTenantShard: true });
+          window.BotApp.closeModal();
+          window.BotApp.toast('Seguimiento guardado.');
+          renderOrgAdmin($app);
+        } catch (e) { window.BotApp.toast('Error: ' + e.message); }
+      };
+    }
+
+    function applyAndDrawChats() {
+      const q = chatFilterState.query.trim().toLowerCase();
+      lastFiltered = allRows.filter(function (c) {
+        if (chatFilterState.category !== 'todas' && c._cat !== chatFilterState.category) return false;
+        if (chatFilterState.phone !== 'todos' && String(c.telefono || '').trim() !== chatFilterState.phone) return false;
+        if (chatFilterState.status === 'pendiente' && String(c.estado_seguimiento || '').trim() !== '') return false;
+        if (chatFilterState.status !== 'todos' && chatFilterState.status !== 'pendiente' && String(c.estado_seguimiento || '') !== chatFilterState.status) return false;
+        if (chatFilterState.dateFrom && (!c._ymd || c._ymd < chatFilterState.dateFrom)) return false;
+        if (chatFilterState.dateTo && (!c._ymd || c._ymd > chatFilterState.dateTo)) return false;
+        if (q) {
+          const hay = (String(c.telefono || '') + ' ' + String(c.mensaje_cliente || '') + ' ' + String(c.respuesta_bot || '') + ' ' + String(c.nota_seguimiento || '')).toLowerCase();
+          if (hay.indexOf(q) === -1) return false;
+        }
+        return true;
+      });
+
+      const uniqPhones = new Set(lastFiltered.map(function (c) { return c.telefono; })).size;
+      const derivedCnt = lastFiltered.filter(function (c) { return c._derived; }).length;
+      const pendingCnt = lastFiltered.filter(function (c) { return !String(c.estado_seguimiento || '').trim(); }).length;
+
+      document.getElementById('chFilterSummary').innerHTML =
+        '<span class="badge text-bg-light border">' + lastFiltered.length + ' mensajes</span>' +
+        '<span class="badge text-bg-light border">' + uniqPhones + ' clientes</span>' +
+        '<span class="badge text-bg-success-subtle text-success border border-success-subtle">' + derivedCnt + ' derivados</span>' +
+        '<span class="badge text-bg-warning-subtle text-warning-emphasis border border-warning-subtle">' + pendingCnt + ' sin gestionar</span>' +
+        '<button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" id="btnChClear">Limpiar</button>';
+
+      document.getElementById('btnChClear').onclick = function () {
+        chatFilterState.query = '';
+        chatFilterState.category = 'todas';
+        chatFilterState.status = 'todos';
+        chatFilterState.phone = 'todos';
+        chatFilterState.dateFrom = '';
+        chatFilterState.dateTo = '';
+        renderTabChats($el, $app);
+      };
+
+      const $res = document.getElementById('chatsResults');
+      if (!lastFiltered.length) {
+        $res.innerHTML = '<div class="bn-card p-5 text-center text-secondary small"><i class="bi bi-chat-square-dots fs-3 d-block mb-2"></i>No hay conversaciones que coincidan con los filtros seleccionados.</div>';
+        return;
+      }
+
+      if (chatFilterState.viewMode === 'hilos') {
+        const threadMap = {};
+        const threadOrder = [];
+        lastFiltered.forEach(function (c) {
+          const p = String(c.telefono || 'Sin número').trim();
+          if (!threadMap[p]) {
+            threadMap[p] = { phone: p, items: [], latest: c, topCat: c._cat };
+            threadOrder.push(p);
+          }
+          threadMap[p].items.push(c);
+          if (c._derived && threadMap[p].topCat === 'general') threadMap[p].topCat = c._cat;
+        });
+
+        if (!chatFilterState.selectedPhone || !threadMap[chatFilterState.selectedPhone]) {
+          chatFilterState.selectedPhone = threadOrder[0];
+        }
+        const activeThread = threadMap[chatFilterState.selectedPhone];
+
+        const sidebarHtml = threadOrder.map(function (p) {
+          const th = threadMap[p];
+          const meta = getCategoryMeta(th.topCat, ind);
+          const isSel = p === activeThread.phone;
+          return '<button type="button" class="bn-thread-item ' + (isSel ? 'active' : '') + '" data-th-phone="' + esc(p) + '">' +
+            '<div class="d-flex justify-content-between align-items-center mb-1">' +
+              '<strong class="small text-truncate">' + esc(p) + '</strong>' +
+              '<span class="badge ' + meta.badgeCls + ' rounded-pill">' + esc(meta.label) + '</span>' +
+            '</div>' +
+            '<div class="small text-secondary text-truncate">' + esc(th.latest.mensaje_cliente) + '</div>' +
+            '<div class="d-flex justify-content-between align-items-center mt-1" style="font-size:11px">' +
+              '<span class="text-secondary">' + esc(th.latest.fecha) + '</span>' +
+              '<span class="badge text-bg-light border">' + th.items.length + ' msg</span>' +
+            '</div>' +
+          '</button>';
+        }).join('');
+
+        const orderedMsgs = activeThread.items.slice().reverse();
+        const cleanWa = activeThread.phone.replace(/[^\d]/g, '');
+        const bubblesHtml = orderedMsgs.map(function (c) {
+          const meta = getCategoryMeta(c._cat, ind);
+          const tokens = (Number(c.tokens_entrada || 0) + Number(c.tokens_salida || 0));
+          return '<div class="mb-3 pb-3 border-bottom">' +
+            '<div class="d-flex justify-content-start mb-2">' +
+              '<div class="bn-bubble bn-bubble-user">' +
+                '<div class="small fw-semibold mb-1"><i class="bi bi-person-circle me-1"></i>Cliente · <span class="fw-normal text-secondary">' + esc(c.fecha) + '</span></div>' +
+                '<div class="small">' + formatWaHtml(c.mensaje_cliente) + '</div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="d-flex justify-content-end">' +
+              '<div class="bn-bubble bn-bubble-bot">' +
+                '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">' +
+                  '<span class="badge ' + meta.badgeCls + '"><i class="bi ' + meta.icon + ' me-1"></i>' + esc(meta.label) + (c._derived ? ' · Derivado' : '') + '</span>' +
+                  '<span class="text-secondary" style="font-size:11px">' + esc(c.modelo || '') + (tokens ? (' · ' + tokens.toLocaleString() + ' tok') : '') + '</span>' +
+                '</div>' +
+                '<div class="small">' + formatWaHtml(c.respuesta_bot) + '</div>' +
+                '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2 pt-2 border-top">' +
+                  '<div class="small">' + (c.estado_seguimiento ? '<span class="badge text-bg-success-subtle text-success border border-success-subtle">' + esc(c.estado_seguimiento) + '</span>' + (c.nota_seguimiento ? ' <span class="text-secondary">' + esc(c.nota_seguimiento) + '</span>' : '') : '<span class="text-secondary">Sin seguimiento</span>') + '</div>' +
+                  '<button type="button" class="btn btn-dark btn-sm py-0 px-2" data-ch-open="' + c._idx + '">Seguimiento</button>' +
+                '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>';
+        }).join('');
+
+        $res.innerHTML =
+          '<div class="row g-3">' +
+            '<div class="col-lg-4">' +
+              '<div class="bn-card p-2 bn-thread-list">' + sidebarHtml + '</div>' +
+            '</div>' +
+            '<div class="col-lg-8">' +
+              '<div class="bn-card p-3">' +
+                '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pb-2 mb-3 border-bottom">' +
+                  '<div><div class="fw-bold"><i class="bi bi-whatsapp text-success me-1"></i>+' + esc(cleanWa || activeThread.phone) + '</div><div class="small text-secondary">' + activeThread.items.length + ' interacciones en este filtro</div></div>' +
+                  (cleanWa ? '<a href="https://wa.me/' + cleanWa + '" target="_blank" class="btn btn-success btn-sm"><i class="bi bi-whatsapp me-1"></i>Abrir en WhatsApp</a>' : '') +
+                '</div>' +
+                '<div class="bn-chat-stream">' + bubblesHtml + '</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>';
+
+        $res.querySelectorAll('[data-th-phone]').forEach(function (btn) {
+          btn.onclick = function () {
+            chatFilterState.selectedPhone = btn.getAttribute('data-th-phone');
+            applyAndDrawChats();
+          };
+        });
+      } else {
+        const rowsHtml = lastFiltered.slice(0, 150).map(function (c) {
+          const meta = getCategoryMeta(c._cat, ind);
+          const cleanWa = String(c.telefono || '').replace(/[^\d]/g, '');
+          const botStr = String(c.respuesta_bot || '');
+          const isLong = botStr.length > 220;
+          const previewHtml = isLong
+            ? '<div class="bn-bot-clamp">' + formatWaHtml(botStr) + '</div><button type="button" class="btn btn-link btn-sm p-0 text-decoration-none mt-1" data-expand-msg>Ver completo</button>'
+            : '<div>' + formatWaHtml(botStr) + '</div>';
+
+          return '<tr>' +
+            '<td class="small text-nowrap"><div class="fw-semibold">' + esc(c.telefono) + '</div><div class="text-secondary">' + esc(c.fecha) + '</div></td>' +
+            '<td class="small" style="min-width:190px;max-width:260px">' + formatWaHtml(c.mensaje_cliente) + '</td>' +
+            '<td class="small text-secondary" style="min-width:240px;max-width:360px">' + previewHtml + '</td>' +
+            '<td class="small text-nowrap">' +
+              '<span class="badge ' + meta.badgeCls + '"><i class="bi ' + meta.icon + ' me-1"></i>' + esc(meta.label) + '</span>' +
+              '<div class="text-secondary mt-1" style="font-size:11px">' + esc(c.accion_ia) + '</div>' +
+              (c.estado_seguimiento ? '<span class="badge text-bg-success-subtle text-success mt-1">' + esc(c.estado_seguimiento) + '</span>' : '') +
+            '</td>' +
+            '<td class="text-end text-nowrap">' +
+              '<button class="btn btn-dark btn-sm py-0 px-2 me-1" data-ch-open="' + c._idx + '">Seguimiento</button>' +
+              (cleanWa ? '<a href="https://wa.me/' + cleanWa + '" target="_blank" class="btn btn-success btn-sm py-0 px-2">WA</a>' : '') +
+            '</td></tr>';
+        }).join('');
+
+        $res.innerHTML =
+          '<div class="bn-card p-0 overflow-hidden"><div class="table-responsive"><table class="table table-hover align-middle mb-0">' +
+            '<thead class="small text-secondary"><tr><th>Teléfono / Fecha</th><th>Cliente</th><th>Respuesta Bot</th><th>Categoría / Estado</th><th class="text-end">Acciones</th></tr></thead>' +
+            '<tbody>' + rowsHtml + '</tbody>' +
+          '</table></div></div>';
+
+        $res.querySelectorAll('[data-expand-msg]').forEach(function (btn) {
+          btn.onclick = function () {
+            const box = btn.previousElementSibling;
+            const expanded = box.classList.toggle('expanded');
+            btn.textContent = expanded ? 'Mostrar menos' : 'Ver completo';
+          };
+        });
+      }
+
+      $res.querySelectorAll('[data-ch-open]').forEach(function (b) {
+        b.onclick = function () {
+          const target = allRows[Number(b.getAttribute('data-ch-open'))];
+          if (target) openFollowUpModal(target);
+        };
+      });
+    }
+
+    document.getElementById('btnChViewHilos').onclick = function () { chatFilterState.viewMode = 'hilos'; renderTabChats($el, $app); };
+    document.getElementById('btnChViewTabla').onclick = function () { chatFilterState.viewMode = 'tabla'; renderTabChats($el, $app); };
+    document.getElementById('chSearch').oninput = function () { chatFilterState.query = this.value; applyAndDrawChats(); };
+    document.getElementById('chCat').onchange = function () { chatFilterState.category = this.value; applyAndDrawChats(); };
+    document.getElementById('chPhone').onchange = function () { chatFilterState.phone = this.value; applyAndDrawChats(); };
+    document.getElementById('chStatus').onchange = function () { chatFilterState.status = this.value; applyAndDrawChats(); };
+    document.getElementById('chFrom').onchange = function () { chatFilterState.dateFrom = this.value; applyAndDrawChats(); };
+    document.getElementById('chTo').onchange = function () { chatFilterState.dateTo = this.value; applyAndDrawChats(); };
+
+    $el.querySelectorAll('[data-qdate]').forEach(function (b) {
+      b.onclick = function () {
+        const mode = b.getAttribute('data-qdate');
+        const now = new Date();
+        const fmt = function (d) { return d.toISOString().slice(0, 10); };
+        if (mode === 'todo') {
+          chatFilterState.dateFrom = '';
+          chatFilterState.dateTo = '';
+        } else if (mode === 'hoy') {
+          chatFilterState.dateFrom = fmt(now);
+          chatFilterState.dateTo = fmt(now);
+        } else {
+          const days = mode === '7d' ? 7 : 30;
+          const past = new Date(now.getTime() - days * 86400000);
+          chatFilterState.dateFrom = fmt(past);
+          chatFilterState.dateTo = fmt(now);
+        }
+        document.getElementById('chFrom').value = chatFilterState.dateFrom;
+        document.getElementById('chTo').value = chatFilterState.dateTo;
+        applyAndDrawChats();
+      };
+    });
+
+    document.getElementById('btnExpChats').onclick = function () {
+      exportCsvUtf8Bom(orgData.organization.slug + '_conversaciones_filtradas.csv', lastFiltered);
+    };
+
+    applyAndDrawChats();
+  }
+
+  // ============================================================================
+  // MAPA GPS (LEYENDA POR COLORES + FILTROS + PANEL LATERAL + VISTA SATÉLITE)
+  // ============================================================================
   function renderTabMapa($el) {
-    $el.innerHTML = '<div class="bn-card p-3"><div id="bnMap"></div></div>';
+    const ind = window.BotI18n.getIndustry(orgData.organization.rubro);
+    const allPoints = buildEnrichedMapPoints();
+    const typeMeta = {
+      Ventas: { label: ind.queues.Ventas, color: '#10b981', icon: 'bi-cart-check' },
+      Reparaciones: { label: ind.queues.Reparaciones, color: '#ef4444', icon: 'bi-tools' },
+      Agente: { label: ind.queues.Agente, color: '#f59e0b', icon: 'bi-headset' }
+    };
+
+    const counts = { Ventas: 0, Reparaciones: 0, Agente: 0 };
+    allPoints.forEach(function (pt) { if (counts[pt.type] !== undefined) counts[pt.type]++; });
+
+    $el.innerHTML =
+      '<div class="bn-card p-3 mb-3">' +
+        '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 pb-2 mb-2 border-bottom">' +
+          '<div class="d-flex flex-wrap align-items-center gap-2">' +
+            Object.keys(typeMeta).map(function (tk) {
+              const tm = typeMeta[tk];
+              const active = mapFilterState.types[tk];
+              return '<button type="button" class="bn-map-chip ' + (active ? 'active' : '') + '" data-map-type="' + tk + '">' +
+                '<span class="bn-dot" style="background:' + tm.color + '"></span>' +
+                '<span>' + esc(tm.label) + '</span>' +
+                '<strong class="ms-1">(' + counts[tk] + ')</strong>' +
+              '</button>';
+            }).join('') +
+          '</div>' +
+          '<div class="d-flex flex-wrap gap-2">' +
+            '<div class="btn-group btn-group-sm">' +
+              '<button type="button" class="btn ' + (mapFilterState.basemap === 'streets' ? 'btn-dark' : 'btn-outline-secondary') + '" id="btnMapStreets">Calles</button>' +
+              '<button type="button" class="btn ' + (mapFilterState.basemap === 'satellite' ? 'btn-dark' : 'btn-outline-secondary') + '" id="btnMapSat">Satélite</button>' +
+            '</div>' +
+            '<button type="button" class="btn btn-outline-success btn-sm" id="btnMapFit"><i class="bi bi-arrows-fullscreen me-1"></i>Centrar</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="row g-2 align-items-end small">' +
+          '<div class="col-md-4">' +
+            '<label class="form-label fw-semibold mb-1">Buscar lugar, sector o cliente</label>' +
+            '<div class="input-group input-group-sm">' +
+              '<span class="input-group-text"><i class="bi bi-geo-alt"></i></span>' +
+              '<input type="text" id="mpSearch" class="form-control" placeholder="Ej: Zamora, Amazonas, Santa Elena..." value="' + esc(mapFilterState.query) + '" />' +
+            '</div>' +
+          '</div>' +
+          '<div class="col-6 col-md-3">' +
+            '<label class="form-label fw-semibold mb-1">Estado</label>' +
+            '<select id="mpStatus" class="form-select form-select-sm">' +
+              '<option value="todos">Todos los estados</option>' +
+              '<option value="pendientes">Pendientes / Nuevos</option>' +
+              '<option value="cerrados">Atendidos / Cerrados</option>' +
+            '</select>' +
+          '</div>' +
+          '<div class="col-6 col-md-4">' +
+            '<label class="form-label fw-semibold mb-1">Fecha (Desde / Hasta)</label>' +
+            '<div class="input-group input-group-sm">' +
+              '<input type="date" id="mpFrom" class="form-control" value="' + esc(mapFilterState.dateFrom) + '" />' +
+              '<input type="date" id="mpTo" class="form-control" value="' + esc(mapFilterState.dateTo) + '" />' +
+            '</div>' +
+          '</div>' +
+          '<div class="col-md-1 text-end"><button type="button" class="btn btn-outline-secondary btn-sm w-100" id="btnMapReset" title="Limpiar filtros"><i class="bi bi-x-lg"></i></button></div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="row g-3">' +
+        '<div class="col-lg-8"><div class="bn-card p-2"><div id="bnMap"></div></div></div>' +
+        '<div class="col-lg-4">' +
+          '<div class="bn-card p-3 h-100 d-flex flex-column">' +
+            '<div class="d-flex justify-content-between align-items-center mb-2">' +
+              '<h6 class="fw-bold mb-0 small"><i class="bi bi-pin-map-fill text-success me-1"></i>Lugares consultados</h6>' +
+              '<span class="badge text-bg-light border" id="mpCountBadge">0</span>' +
+            '</div>' +
+            '<div id="mpPointsList" class="bn-map-list"></div>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    document.getElementById('mpStatus').value = mapFilterState.status;
+
+    let tileLayer = null;
+    const markerIndex = {};
+    let currentBounds = [];
+
+    function setTileLayer(mode) {
+      if (!mapInstance) return;
+      if (tileLayer) mapInstance.removeLayer(tileLayer);
+      if (mode === 'satellite') {
+        tileLayer = L.tileLayer(
+          'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+          { attribution: '&copy; Esri World Imagery', maxZoom: 19 }
+        ).addTo(mapInstance);
+      } else {
+        tileLayer = L.tileLayer(
+          'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+          { attribution: '&copy; OpenStreetMap', maxZoom: 19 }
+        ).addTo(mapInstance);
+      }
+    }
+
+    function drawFilteredMarkers(shouldFit) {
+      if (!mapInstance || !mapLayer) return;
+      mapLayer.clearLayers();
+      Object.keys(markerIndex).forEach(function (k) { delete markerIndex[k]; });
+
+      const q = mapFilterState.query.trim().toLowerCase();
+      const filtered = allPoints.filter(function (pt) {
+        if (!mapFilterState.types[pt.type]) return false;
+        if (mapFilterState.status === 'pendientes' && isClosedStatus(pt.estado)) return false;
+        if (mapFilterState.status === 'cerrados' && !isClosedStatus(pt.estado)) return false;
+        if (mapFilterState.dateFrom && (!pt.ymd || pt.ymd < mapFilterState.dateFrom)) return false;
+        if (mapFilterState.dateTo && (!pt.ymd || pt.ymd > mapFilterState.dateTo)) return false;
+        if (q) {
+          const hay = (pt.nombre + ' ' + pt.direccion + ' ' + pt.detalle + ' ' + pt.telefono + ' ' + pt.estado).toLowerCase();
+          if (hay.indexOf(q) === -1) return false;
+        }
+        return true;
+      });
+
+      currentBounds = [];
+      filtered.forEach(function (pt) {
+        const tm = typeMeta[pt.type] || { label: pt.type, color: '#334155' };
+        const cleanPhone = String(pt.telefono || '').replace(/[^\d]/g, '');
+        const gmapsUrl = 'https://www.google.com/maps?q=' + pt.lat + ',' + pt.lng;
+        const waUrl = cleanPhone ? ('https://wa.me/' + cleanPhone) : '';
+
+        const popupHtml =
+          '<div style="min-width:210px;font-size:12px">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:4px">' +
+              '<span style="background:' + tm.color + ';color:#fff;padding:2px 7px;border-radius:999px;font-weight:700;font-size:11px">' + esc(tm.label) + '</span>' +
+              '<span style="color:#64748b;font-size:11px">' + esc(pt.estado) + '</span>' +
+            '</div>' +
+            '<div style="font-weight:700;font-size:13px;margin-bottom:2px">' + esc(pt.nombre) + '</div>' +
+            (pt.direccion ? '<div style="margin-bottom:2px"><strong>Lugar:</strong> ' + esc(pt.direccion) + '</div>' : '') +
+            (pt.detalle ? '<div style="color:#475569;margin-bottom:4px">' + esc(pt.detalle) + '</div>' : '') +
+            '<div style="color:#64748b;font-size:11px;margin-bottom:6px">' + esc(pt.fecha) + ' · ' + pt.lat.toFixed(5) + ', ' + pt.lng.toFixed(5) + '</div>' +
+            '<div style="display:flex;gap:6px">' +
+              '<a href="' + gmapsUrl + '" target="_blank" style="flex:1;text-align:center;background:#0f172a;color:#fff;padding:4px 8px;border-radius:6px;text-decoration:none;font-weight:600">Google Maps</a>' +
+              (waUrl ? '<a href="' + waUrl + '" target="_blank" style="flex:1;text-align:center;background:#10b981;color:#fff;padding:4px 8px;border-radius:6px;text-decoration:none;font-weight:600">WhatsApp</a>' : '') +
+            '</div>' +
+          '</div>';
+
+        const mk = L.circleMarker([pt.lat, pt.lng], {
+          radius: 9,
+          fillColor: tm.color,
+          color: '#ffffff',
+          weight: 2.5,
+          fillOpacity: 0.92
+        }).bindPopup(popupHtml).addTo(mapLayer);
+
+        markerIndex[pt.id] = { marker: mk, point: pt };
+        currentBounds.push([pt.lat, pt.lng]);
+      });
+
+      if (shouldFit && currentBounds.length) {
+        mapInstance.fitBounds(currentBounds, { padding: [36, 36], maxZoom: 15 });
+      }
+
+      document.getElementById('mpCountBadge').textContent = filtered.length + ' de ' + allPoints.length;
+      const $list = document.getElementById('mpPointsList');
+
+      if (!filtered.length) {
+        $list.innerHTML = '<div class="text-center text-secondary small py-4">Sin ubicaciones con estos filtros.</div>';
+        return;
+      }
+
+      $list.innerHTML = filtered.slice(0, 120).map(function (pt) {
+        const tm = typeMeta[pt.type] || { label: pt.type, color: '#334155' };
+        return '<button type="button" class="bn-map-item" data-fly-id="' + esc(pt.id) + '">' +
+          '<div class="d-flex justify-content-between align-items-center mb-1">' +
+            '<span class="d-flex align-items-center gap-1 fw-bold small text-truncate"><span class="bn-dot" style="background:' + tm.color + '"></span>' + esc(pt.nombre) + '</span>' +
+            '<span class="badge text-bg-light border" style="font-size:10px">' + esc(pt.estado) + '</span>' +
+          '</div>' +
+          '<div class="small text-secondary text-truncate">' + esc(pt.direccion || pt.detalle || 'Sin referencia escrita') + '</div>' +
+          '<div class="d-flex justify-content-between mt-1" style="font-size:11px">' +
+            '<span class="text-secondary">' + esc(tm.label) + '</span>' +
+            '<span class="text-secondary">' + esc(pt.fecha) + '</span>' +
+          '</div>' +
+        '</button>';
+      }).join('');
+
+      $list.querySelectorAll('[data-fly-id]').forEach(function (btn) {
+        btn.onclick = function () {
+          const entry = markerIndex[btn.getAttribute('data-fly-id')];
+          if (!entry) return;
+          mapInstance.flyTo([entry.point.lat, entry.point.lng], 16, { duration: 0.6 });
+          setTimeout(function () { entry.marker.openPopup(); }, 350);
+        };
+      });
+    }
+
     setTimeout(function () {
       if (mapInstance) { mapInstance.remove(); mapInstance = null; }
       mapInstance = L.map('bnMap').setView([-4.0669, -78.9549], 12);
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap' }).addTo(mapInstance);
+      setTileLayer(mapFilterState.basemap);
       mapLayer = L.layerGroup().addTo(mapInstance);
-      const colors = { Ventas: '#10b981', Reparaciones: '#ef4444', Agente: '#f59e0b' };
-      const bounds = [];
-      (orgData.map_points || []).forEach(function (pt) {
-        L.circleMarker([pt.lat, pt.lng], { radius: 8, fillColor: colors[pt.type] || '#334155', color: '#fff', weight: 2, fillOpacity: 0.9 })
-          .bindPopup('<strong>[' + esc(pt.type) + '] ' + esc(pt.nombre) + '</strong><br>' + esc(pt.detalle))
-          .addTo(mapLayer);
-        bounds.push([pt.lat, pt.lng]);
+      drawFilteredMarkers(true);
+
+      $el.querySelectorAll('[data-map-type]').forEach(function (btn) {
+        btn.onclick = function () {
+          const tk = btn.getAttribute('data-map-type');
+          mapFilterState.types[tk] = !mapFilterState.types[tk];
+          btn.classList.toggle('active', mapFilterState.types[tk]);
+          drawFilteredMarkers(true);
+        };
       });
-      if (bounds.length) mapInstance.fitBounds(bounds, { padding: [30, 30], maxZoom: 15 });
+
+      document.getElementById('btnMapStreets').onclick = function () {
+        mapFilterState.basemap = 'streets';
+        this.className = 'btn btn-dark';
+        document.getElementById('btnMapSat').className = 'btn btn-outline-secondary';
+        setTileLayer('streets');
+      };
+      document.getElementById('btnMapSat').onclick = function () {
+        mapFilterState.basemap = 'satellite';
+        this.className = 'btn btn-dark';
+        document.getElementById('btnMapStreets').className = 'btn btn-outline-secondary';
+        setTileLayer('satellite');
+      };
+      document.getElementById('btnMapFit').onclick = function () {
+        if (currentBounds.length) mapInstance.fitBounds(currentBounds, { padding: [36, 36], maxZoom: 15 });
+      };
+      document.getElementById('mpSearch').oninput = function () { mapFilterState.query = this.value; drawFilteredMarkers(false); };
+      document.getElementById('mpStatus').onchange = function () { mapFilterState.status = this.value; drawFilteredMarkers(true); };
+      document.getElementById('mpFrom').onchange = function () { mapFilterState.dateFrom = this.value; drawFilteredMarkers(true); };
+      document.getElementById('mpTo').onchange = function () { mapFilterState.dateTo = this.value; drawFilteredMarkers(true); };
+      document.getElementById('btnMapReset').onclick = function () {
+        mapFilterState.query = '';
+        mapFilterState.status = 'todos';
+        mapFilterState.dateFrom = '';
+        mapFilterState.dateTo = '';
+        mapFilterState.types = { Ventas: true, Reparaciones: true, Agente: true };
+        renderTabMapa($el);
+      };
     }, 80);
   }
 

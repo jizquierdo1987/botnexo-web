@@ -240,3 +240,78 @@ body.public-brand-shell {
 @media (max-width: 767px) {
   .bn-toast { left: 1rem; right: 1rem; bottom: 4.5rem; max-width: none; }
 }
+/* ============================================================================
+ * UX Optimizada: Conversaciones IA (Hilos + Badges) y Mapa GPS
+ * ============================================================================ */
+.bn-cat-ventas { background: rgba(16, 185, 129, 0.14); color: #047857; border: 1px solid rgba(16, 185, 129, 0.35); }
+.bn-cat-soporte { background: rgba(239, 68, 68, 0.14); color: #b91c1c; border: 1px solid rgba(239, 68, 68, 0.35); }
+.bn-cat-agente { background: rgba(245, 158, 11, 0.16); color: #b45309; border: 1px solid rgba(245, 158, 11, 0.38); }
+.bn-cat-general { background: rgba(59, 130, 246, 0.14); color: #1d4ed8; border: 1px solid rgba(59, 130, 246, 0.35); }
+
+[data-theme="dark"] .bn-cat-ventas { color: #6ee7b7; }
+[data-theme="dark"] .bn-cat-soporte { color: #fca5a5; }
+[data-theme="dark"] .bn-cat-agente { color: #fcd34d; }
+[data-theme="dark"] .bn-cat-general { color: #93c5fd; }
+
+.bn-thread-list { max-height: 62vh; overflow-y: auto; display: flex; flex-direction: column; gap: 0.35rem; }
+.bn-thread-item {
+  width: 100%;
+  text-align: left;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--bn-text);
+  padding: 0.65rem 0.75rem;
+  border-radius: 0.75rem;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.bn-thread-item:hover { background: var(--bn-surface-2); }
+.bn-thread-item.active { background: var(--bn-primary-soft); border-color: var(--bn-primary); }
+
+.bn-chat-stream { max-height: 54vh; overflow-y: auto; padding-right: 0.25rem; }
+.bn-bubble { max-width: 88%; padding: 0.75rem 0.9rem; border-radius: 0.9rem; border: 1px solid var(--bn-border); }
+.bn-bubble-user { background: var(--bn-surface-2); border-top-left-radius: 0.25rem; }
+.bn-bubble-bot { background: var(--bn-surface); border-color: color-mix(in srgb, var(--bn-primary) 35%, var(--bn-border)); border-top-right-radius: 0.25rem; }
+
+.bn-bot-clamp {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.bn-bot-clamp.expanded { display: block; -webkit-line-clamp: unset; }
+
+.bn-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+.bn-map-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.32rem 0.75rem;
+  border-radius: 999px;
+  border: 1px solid var(--bn-border);
+  background: var(--bn-surface-2);
+  color: var(--bn-muted);
+  opacity: 0.55;
+  transition: all 0.15s ease;
+}
+.bn-map-chip.active {
+  opacity: 1;
+  color: var(--bn-text);
+  background: var(--bn-surface);
+  border-color: var(--bn-primary);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+}
+
+.bn-map-list { max-height: 52vh; overflow-y: auto; display: flex; flex-direction: column; gap: 0.45rem; }
+.bn-map-item {
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--bn-border);
+  background: var(--bn-surface-2);
+  color: var(--bn-text);
+  padding: 0.6rem 0.75rem;
+  border-radius: 0.75rem;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+.bn-map-item:hover { border-color: var(--bn-primary); transform: translateY(-1px); }
