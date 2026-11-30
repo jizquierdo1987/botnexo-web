@@ -101,7 +101,7 @@
           '<td class="font-monospace small">' + esc(o.slug) + '</td>' +
           '<td><div class="fw-bold small">' + esc(o.nombre) + '</div><div class="small text-secondary">' + esc(I18n.getIndustry(o.rubro).label) + ' · ' + esc(o.pais) + '</div></td>' +
           '<td><span class="badge ' + stCls + '">' + esc(o.computed_status) + '</span><div class="small text-secondary">' + esc(o.fecha_vencimiento) + '</div></td>' +
-          '<td class="small">' + (o.permitir_byok_ia === 'SI' ? '<span class="badge text-bg-primary">BYOK</span>' : '<span class="badge text-bg-light border">Servidor</span>') + '</td>' +
+          '<td class="small">' + (o.solo_byok_ia === 'SI' ? '<span class="badge text-bg-warning text-dark">Solo BYOK</span>' : (o.permitir_byok_ia === 'SI' ? '<span class="badge text-bg-primary">BYOK</span>' : '<span class="badge text-bg-light border">Servidor</span>')) + '</td>' +
           '<td class="text-end text-nowrap">' +
             '<button class="btn btn-dark btn-sm py-0 px-2 me-1" data-open-org="' + esc(o.org_id) + '">Administrar</button>' +
             '<button class="btn btn-outline-primary btn-sm py-0 px-2" data-edit-org="' + esc(o.org_id) + '">Licencia</button>' +
@@ -195,7 +195,10 @@
         '<div class="col-md-4"><label class="form-label fw-semibold">Plan</label><select id="prPlan" class="form-select form-select-sm">' + planOpts + '</select></div>' +
         '<div class="col-md-4"><label class="form-label fw-semibold">Vencimiento</label><input type="date" id="prVence" class="form-control form-control-sm" value="2027-02-28" /></div>' +
         '<div class="col-md-4"><label class="form-label fw-semibold">WhatsApp del Bot</label><input id="prWa" class="form-control form-control-sm" value="' + esc(fromReq ? fromReq.whatsapp : '') + '" placeholder="5939..." /></div>' +
-        '<div class="col-md-4 d-flex align-items-end"><div class="form-check"><input class="form-check-input" type="checkbox" id="prByok" checked /><label class="form-check-label fw-semibold" for="prByok">Permitir IA BYOK</label></div></div>' +
+        '<div class="col-md-4 d-flex flex-column justify-content-end gap-1">' +
+          '<div class="form-check"><input class="form-check-input" type="checkbox" id="prByok" checked /><label class="form-check-label fw-semibold" for="prByok">Permitir IA BYOK</label></div>' +
+          '<div class="form-check"><input class="form-check-input" type="checkbox" id="prSoloByok" /><label class="form-check-label fw-bold text-warning-emphasis" for="prSoloByok">Solo IA propia (sin OpenAI servidor)</label></div>' +
+        '</div>' +
         '<div class="col-12 border-top pt-2 fw-bold text-secondary">Usuario Propietario (Owner)</div>' +
         '<div class="col-md-5"><label class="form-label fw-semibold">Correo Owner *</label><input type="email" id="prEmail" class="form-control form-control-sm" value="' + esc(fromReq ? fromReq.email : '') + '" /></div>' +
         '<div class="col-md-4"><label class="form-label fw-semibold">Nombre Owner</label><input id="prOwnerName" class="form-control form-control-sm" value="' + esc(fromReq ? fromReq.nombre : '') + '" /></div>' +
@@ -207,6 +210,12 @@
     );
 
     if (fromReq && fromReq.rubro) document.getElementById('prRubro').value = fromReq.rubro;
+    document.getElementById('prSoloByok').onchange = function () {
+      if (this.checked) document.getElementById('prByok').checked = true;
+    };
+    document.getElementById('prByok').onchange = function () {
+      if (!this.checked) document.getElementById('prSoloByok').checked = false;
+    };
 
     document.getElementById('btnDoProvision').onclick = async function () {
       const btn = this;
@@ -215,6 +224,7 @@
       try {
         const pCode = document.getElementById('prPais').value;
         const cMeta = I18n.getCountry(pCode);
+        const soloByok = document.getElementById('prSoloByok').checked;
         const res = await window.BotApi.post('platform_provision_org', {
           slug: document.getElementById('prSlug').value.trim(),
           nombre: document.getElementById('prNombre').value.trim(),
@@ -226,7 +236,8 @@
           plan_id: document.getElementById('prPlan').value,
           fecha_vencimiento: document.getElementById('prVence').value,
           whatsapp_number: document.getElementById('prWa').value,
-          permitir_byok_ia: document.getElementById('prByok').checked ? 'SI' : 'NO',
+          permitir_byok_ia: (soloByok || document.getElementById('prByok').checked) ? 'SI' : 'NO',
+          solo_byok_ia: soloByok ? 'SI' : 'NO',
           owner_email: document.getElementById('prEmail').value.trim(),
           owner_nombre: document.getElementById('prOwnerName').value.trim(),
           owner_password: document.getElementById('prPwd').value.trim(),
@@ -236,22 +247,9 @@
           await window.BotApi.post('platform_update_request', { solicitud_id: fromReq.solicitud_id, estado: 'APROBADA' });
         }
         window.BotApp.closeModal();
+        const pwdMsg = res.owner && res.owner.temp_password ? (' | Clave temporal Owner: ' + res.owner.temp_password) : '';
+        alert('Organización creada con éxito.' + pwdMsg);
         if (onDone) onDone();
-        if (res.owner && res.owner.email) {
-          setTimeout(function () {
-            showCredentialsModal({
-              title: 'Organización creada con éxito',
-              subtitle: res.organization.nombre + ' (' + res.organization.slug + ')',
-              empresa: res.organization.nombre,
-              slug: res.organization.slug,
-              nombre: res.owner.nombre,
-              email: res.owner.email,
-              tempPassword: res.owner.temp_password || ''
-            });
-          }, 250);
-        } else {
-          window.BotApp.toast('Organización creada con éxito.');
-        }
       } catch (e) {
         btn.disabled = false;
         btn.textContent = 'Crear Organización';
@@ -261,6 +259,7 @@
   }
 
   function openEditOrgModal(org, plans, onDone) {
+    const isSoloByok = String(org.solo_byok_ia || 'NO').toUpperCase() === 'SI';
     window.BotApp.openModal(
       'Licencia y Configuración — ' + org.nombre,
       '<div class="row g-3 small">' +
@@ -272,7 +271,8 @@
         '<div class="col-md-4"><label class="form-label fw-semibold">Rubro</label><select id="eoRubro" class="form-select form-select-sm"><option value="telecom">Telecom / ISP</option><option value="salud">Hospital / Clínica</option><option value="oficina">Oficina / Servicios</option><option value="comercio">Comercio / Tienda</option></select></div>' +
         '<div class="col-12 d-flex flex-wrap gap-3">' +
           '<div class="form-check"><input class="form-check-input" type="checkbox" id="eoVoz"' + (org.notas_voz !== 'NO' ? ' checked' : '') + ' /><label class="form-check-label" for="eoVoz">Notas de voz</label></div>' +
-          '<div class="form-check"><input class="form-check-input" type="checkbox" id="eoByok"' + (org.permitir_byok_ia === 'SI' ? ' checked' : '') + ' /><label class="form-check-label fw-bold text-primary" for="eoByok">Permitir IA BYOK</label></div>' +
+          '<div class="form-check"><input class="form-check-input" type="checkbox" id="eoByok"' + ((org.permitir_byok_ia === 'SI' || isSoloByok) ? ' checked' : '') + ' /><label class="form-check-label fw-bold text-primary" for="eoByok">Permitir IA BYOK</label></div>' +
+          '<div class="form-check"><input class="form-check-input" type="checkbox" id="eoSoloByok"' + (isSoloByok ? ' checked' : '') + ' /><label class="form-check-label fw-bold text-warning-emphasis" for="eoSoloByok">Solo IA propia (bloquear OpenAI servidor)</label></div>' +
           '<div class="form-check"><input class="form-check-input" type="checkbox" id="eoCostos"' + (org.mostrar_costos_admin !== 'NO' ? ' checked' : '') + ' /><label class="form-check-label" for="eoCostos">Mostrar costos IA</label></div>' +
         '</div>' +
         '<div class="col-md-6"><label class="form-label fw-semibold">API Shard URL VIP (opcional)</label><input id="eoShard" class="form-control form-control-sm font-monospace" value="' + esc(org.api_shard_url || '') + '" placeholder="https://script.google.com/macros/s/.../exec" /></div>' +
@@ -284,9 +284,16 @@
 
     document.getElementById('eoEstado').value = org.estado === 'SUSPENDIDO' ? 'SUSPENDIDO' : 'ACTIVO';
     document.getElementById('eoRubro').value = org.rubro || 'telecom';
+    document.getElementById('eoSoloByok').onchange = function () {
+      if (this.checked) document.getElementById('eoByok').checked = true;
+    };
+    document.getElementById('eoByok').onchange = function () {
+      if (!this.checked) document.getElementById('eoSoloByok').checked = false;
+    };
 
     document.getElementById('btnSaveOrgMaster').onclick = async function () {
       try {
+        const soloByok = document.getElementById('eoSoloByok').checked;
         const res = await window.BotApi.post('platform_update_org', {
           org_id: org.org_id,
           nombre: document.getElementById('eoNombre').value.trim(),
@@ -296,7 +303,8 @@
           max_tokens_mes: Number(document.getElementById('eoTokens').value),
           rubro: document.getElementById('eoRubro').value,
           notas_voz: document.getElementById('eoVoz').checked,
-          permitir_byok_ia: document.getElementById('eoByok').checked,
+          permitir_byok_ia: soloByok || document.getElementById('eoByok').checked,
+          solo_byok_ia: soloByok,
           mostrar_costos_admin: document.getElementById('eoCostos').checked,
           api_shard_url: document.getElementById('eoShard').value.trim(),
           mensaje_suspension: document.getElementById('eoMsg').value.trim()
@@ -1259,11 +1267,22 @@
   function renderTabConexion($el, $app) {
     const sys = orgData.system;
     const ai = sys.ai_config;
+    const soloByok = Boolean(ai && ai.solo_byok_ia);
     const qrHtml = !sys.pi_online
       ? '<div class="text-danger fw-bold">Servidor Bot Offline</div>'
       : (sys.estado_whatsapp === 'CONECTADO'
         ? '<i class="bi bi-check-circle-fill text-success fs-1"></i><div class="fw-bold text-success mt-2">WhatsApp Conectado</div><div class="small text-secondary">+' + esc(sys.numero_vinculado) + '</div>'
         : (sys.qr_base64 ? '<img src="data:image/png;base64,' + sys.qr_base64 + '" style="width:210px;height:210px;object-fit:contain" />' : '<div class="small text-primary">Esperando código QR...</div>'));
+
+    const soloBanner = soloByok
+      ? (ai.key_configured
+        ? '<div class="alert alert-success py-2 px-3 small mb-3"><i class="bi bi-shield-check me-1"></i><strong>Modo Solo IA propia (BYOK) activo:</strong> tus consultas se facturan directamente con tu API Key.</div>'
+        : '<div class="alert alert-warning py-2 px-3 small mb-3"><i class="bi bi-exclamation-triangle-fill me-1"></i><strong>Requiere API Key propia (BYOK obligatorio):</strong> esta organización no utiliza la IA del servidor. Pega tu clave de OpenAI, Google Gemini o Anthropic Claude para activar las respuestas automáticas.</div>')
+      : '';
+
+    const modeOptions = soloByok
+      ? '<option value="PROPIA">API Key propia (BYOK obligatorio)</option>'
+      : '<option value="SERVIDOR">Plan del Servidor</option><option value="PROPIA">API Key propia (BYOK)</option>';
 
     $el.innerHTML =
       '<div class="row g-4 mb-4">' +
@@ -1287,8 +1306,9 @@
       '</div>' +
       (ai ? '<div class="bn-card p-4 border-primary">' +
         '<div class="d-flex justify-content-between align-items-center mb-3"><h6 class="fw-bold mb-0"><i class="bi bi-cpu me-1 text-primary"></i>Motor de IA Multi-Proveedor (BYOK)</h6><span class="badge text-bg-primary">' + esc(ai.activo_en_bot) + '</span></div>' +
+        soloBanner +
         '<div class="row g-3 small">' +
-          '<div class="col-md-4"><label class="form-label fw-semibold">Modo</label><select id="byokModo" class="form-select form-select-sm"><option value="SERVIDOR">Plan del Servidor</option><option value="PROPIA">API Key propia (BYOK)</option></select></div>' +
+          '<div class="col-md-4"><label class="form-label fw-semibold">Modo</label><select id="byokModo" class="form-select form-select-sm"' + (soloByok ? ' disabled' : '') + '>' + modeOptions + '</select></div>' +
           '<div class="col-md-4"><label class="form-label fw-semibold">Proveedor</label><select id="byokProv" class="form-select form-select-sm"><option value="openai">OpenAI</option><option value="gemini">Google Gemini</option><option value="claude">Anthropic Claude</option></select></div>' +
           '<div class="col-md-4"><label class="form-label fw-semibold">Modelo</label><select id="byokMod" class="form-select form-select-sm"></select></div>' +
           '<div class="col-12"><label class="form-label fw-semibold">API Key <span class="text-secondary fw-normal">(' + (ai.key_configured ? ('Guardada: ' + esc(ai.key_masked)) : 'Sin clave guardada') + ')</span></label>' +
@@ -1314,7 +1334,7 @@
         const arr = AI_PRESETS[prov] || AI_PRESETS.openai;
         mSel.innerHTML = arr.map(function (m) { return '<option value="' + m + '"' + (m === cur ? ' selected' : '') + '>' + m + '</option>'; }).join('');
       };
-      document.getElementById('byokModo').value = ai.modo;
+      document.getElementById('byokModo').value = soloByok ? 'PROPIA' : ai.modo;
       pSel.value = ai.proveedor;
       fillMod(ai.proveedor, ai.modelo);
       pSel.onchange = function () { fillMod(pSel.value, (AI_PRESETS[pSel.value] || [])[0]); };
@@ -1335,7 +1355,7 @@
         try {
           const r = await window.BotApi.post('org_save_ai_byok', {
             org_id: orgData.organization.org_id,
-            modo: document.getElementById('byokModo').value,
+            modo: soloByok ? 'PROPIA' : document.getElementById('byokModo').value,
             proveedor: pSel.value,
             modelo: mSel.value,
             apiKey: document.getElementById('byokKey').value.trim()
