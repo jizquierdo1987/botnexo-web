@@ -92,7 +92,17 @@
       filterEstado: 'TODOS',
       search: '',
       editingMedico: null,
+      editingEncamado: null,
       data: null,
+      encData: null,
+      massPreview: null,
+      massSelected: {},
+      massForm: {
+        medico: '',
+        fecha: '',
+        nuevaFecha: '',
+        motivo: 'Incapacidad médica del especialista',
+      },
       syncTimer: null,
       syncAttempts: 0,
       syncingLabel: '',
@@ -114,9 +124,13 @@
     function needsSync(d) {
       if (!d) return false;
       const pendingCal = Number(d.pending_sync || 0) > 0;
+      const pendingNotif = Number((state.encData && state.encData.notificaciones_pendientes) || 0) > 0;
       const cmd = String(d.bot_command || 'NINGUNO').toUpperCase();
-      const pendingCmd = cmd === 'SINCRONIZAR_QUIROFANOS' || cmd === 'RECARGAR_MEDICOS';
-      return pendingCal || pendingCmd;
+      const pendingCmd =
+        cmd === 'SINCRONIZAR_QUIROFANOS' ||
+        cmd === 'RECARGAR_MEDICOS' ||
+        cmd === 'ENVIAR_NOTIFICACIONES';
+      return pendingCal || pendingNotif || pendingCmd;
     }
 
     function scheduleAutoSync(label) {
@@ -138,7 +152,7 @@
         }
         // Si está escribiendo en el formulario de médicos, esperar un ciclo sin redibujar
         const activeId = document.activeElement ? document.activeElement.id : '';
-        if (state.subtab === 'medicos' && /^med/.test(activeId)) {
+        if (/^(med|enc|mr)/.test(activeId)) {
           scheduleAutoSync(state.syncingLabel);
           return;
         }
@@ -146,12 +160,12 @@
         state.syncAttempts++;
         try {
           const prevNeeds = needsSync(state.data);
-          const r = await window.BotApi.post(
-            'org_quirofanos_list',
-            { org_id: orgId },
-            { useTenantShard: true }
-          );
+          const [r, encR] = await Promise.all([
+            window.BotApi.post('org_quirofanos_list', { org_id: orgId }, { useTenantShard: true }),
+            window.BotApi.post('org_encamados_list', { org_id: orgId }, { useTenantShard: true }).catch(function () { return state.encData; })
+          ]);
           state.data = r;
+          if (encR && encR.ok) state.encData = encR;
 
           if (needsSync(r)) {
             draw();
@@ -173,12 +187,12 @@
       if (state.isLoading) return;
       state.isLoading = true;
       try {
-        const r = await window.BotApi.post(
-          'org_quirofanos_list',
-          { org_id: orgId },
-          { useTenantShard: true }
-        );
+        const [r, encR] = await Promise.all([
+          window.BotApi.post('org_quirofanos_list', { org_id: orgId }, { useTenantShard: true }),
+          window.BotApi.post('org_encamados_list', { org_id: orgId }, { useTenantShard: true }).catch(function () { return state.encData; })
+        ]);
         state.data = r;
+        if (encR && encR.ok) state.encData = encR;
         if (needsSync(r) || options.expectSync) {
           state.syncAttempts = 0;
           state.syncingLabel = options.syncLabel || 'Sincronizando con Raspberry Pi y Google Calendar...';
@@ -229,6 +243,10 @@
         '<div class="small mb-2">' +
           '<label class="form-label fw-semibold" for="qfModalNota">' + esc(noteLabel) + '</label>' +
           '<textarea id="qfModalNota" rows="3" class="form-control form-control-sm" placeholder="' + esc(notePlaceholder) + '">' + esc(item.nota_coordinacion || '') + '</textarea>' +
+        '</div>' +
+        '<div class="form-check small mt-2">' +
+          '<input class="form-check-input" type="checkbox" id="qfModalAutoWa" checked />' +
+          '<label class="form-check-label fw-semibold text-success" for="qfModalAutoWa">Enviar aviso automático al WhatsApp del médico desde el bot</label>' +
         '</div>',
         '<button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>' +
         '<button type="button" class="btn ' + (isApprove ? 'btn-success' : 'btn-danger') + ' btn-sm fw-semibold" id="qfModalConfirmBtn">' +
@@ -239,12 +257,14 @@
       const confirmBtn = document.getElementById('qfModalConfirmBtn');
       confirmBtn.onclick = async function () {
         const nota = (document.getElementById('qfModalNota').value || '').trim();
+        const autoWaEl = document.getElementById('qfModalAutoWa');
+        const autoWa = autoWaEl ? autoWaEl.checked : true;
         confirmBtn.disabled = true;
         confirmBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Guardando...';
         try {
           const r = await window.BotApi.post(
             'org_quirofano_decision',
-            { org_id: orgId, row_index: item.row_index, decision: decision, nota_coordinacion: nota },
+            { org_id: orgId, row_index: item.row_index, decision: decision, nota_coordinacion: nota, notificar_whatsapp_auto: autoWa },
             { useTenantShard: true }
           );
           window.BotApp.closeModal();
@@ -412,17 +432,34 @@
           '<div class="col-6 col-md-3"><div class="bn-card p-3"><div class="small text-secondary">Médicos acreditados activos</div><div class="fs-3 fw-black">' + (stats.medicos_activos || 0) + ' <span class="fs-6 fw-normal text-secondary">/ ' + (stats.medicos_total || 0) + '</span></div></div></div>' +
         '</div>';
 
+      const encList = (state.encData && state.encData.encamados) || [];
+      const encActivos = encList.filter(function (x) { return x.activo; }).length;
+      const pendNotif = Number((state.encData && state.encData.notificaciones_pendientes) || 0);
+
       const subtabsHtml =
         '<div class="d-flex gap-2 flex-wrap mb-3">' +
           '<button type="button" data-qf-subtab="solicitudes" class="btn btn-sm fw-semibold ' +
             (state.subtab === 'solicitudes' ? 'btn-success' : 'btn-outline-secondary') +
-          '"><i class="bi bi-hospital me-1"></i>Solicitudes de Quirófano (' + (d.quirofanos || []).length + ')</button>' +
+          '"><i class="bi bi-hospital me-1"></i>Quirófanos (' + (d.quirofanos || []).length + ')</button>' +
           '<button type="button" data-qf-subtab="medicos" class="btn btn-sm fw-semibold ' +
             (state.subtab === 'medicos' ? 'btn-success' : 'btn-outline-secondary') +
-          '"><i class="bi bi-person-badge me-1"></i>Médicos Acreditados — Lista Blanca (' + (d.medicos || []).length + ')</button>' +
+          '"><i class="bi bi-person-badge me-1"></i>Médicos — Lista Blanca (' + (d.medicos || []).length + ')</button>' +
+          '<button type="button" data-qf-subtab="encamados" class="btn btn-sm fw-semibold ' +
+            (state.subtab === 'encamados' ? 'btn-success' : 'btn-outline-secondary') +
+          '"><i class="bi bi-shield-lock me-1"></i>Encamados / PIN (' + encActivos + ')</button>' +
+          '<button type="button" data-qf-subtab="reagendar" class="btn btn-sm fw-semibold ' +
+            (state.subtab === 'reagendar' ? 'btn-success' : 'btn-outline-secondary') +
+          '"><i class="bi bi-broadcast me-1"></i>Reagendación Masiva' + (pendNotif ? ' <span class="badge text-bg-warning ms-1">' + pendNotif + '</span>' : '') + '</button>' +
         '</div>';
 
-      const bodyHtml = state.subtab === 'solicitudes' ? renderSolicitudes(d.quirofanos || []) : renderMedicos(d.medicos || []);
+      const bodyHtml =
+        state.subtab === 'solicitudes'
+          ? renderSolicitudes(d.quirofanos || [])
+          : state.subtab === 'medicos'
+          ? renderMedicos(d.medicos || [])
+          : state.subtab === 'encamados'
+          ? renderEncamados(encList)
+          : renderReagendacionMasiva();
 
       $el.innerHTML = syncBannerHtml + accessHtml + kpiHtml + subtabsHtml + bodyHtml;
       bindEvents();
@@ -588,6 +625,173 @@
       return formHtml + tableHtml;
     }
 
+
+    function renderEncamados(list) {
+      const ed = state.editingEncamado || {
+        row_index: 0,
+        pin_acceso: '',
+        folio: '',
+        paciente: '',
+        habitacion_piso: '',
+        medico_tratante: '',
+        estado_general: 'Estable',
+        ultimo_reporte: '',
+        horario_visita: '11:00 a 13:00 y 17:00 a 19:00',
+        familiar_autorizado: '',
+        telefono_familiar: '',
+        activo: true,
+      };
+
+      const formHtml =
+        '<div class="bn-card p-3 mb-3">' +
+          '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">' +
+            '<div class="fw-bold small">' +
+              (ed.row_index ? '<i class="bi bi-pencil-square me-1 text-primary"></i>Actualizar Ficha de Paciente Encamado (PIN: ' + esc(ed.pin_acceso) + ')' : '<i class="bi bi-hospital-fill me-1 text-success"></i>Alta de Paciente Encamado con PIN Seguro para Familiares') +
+            '</div>' +
+            '<span class="badge text-bg-light border small">Comando WhatsApp: /informe</span>' +
+          '</div>' +
+          '<div class="row g-2 small">' +
+            '<div class="col-md-4"><label class="form-label fw-semibold mb-1">Nombre del paciente *</label><input id="encPac" type="text" class="form-control form-control-sm" value="' + esc(ed.paciente) + '" placeholder="Ej: María López Hernández" /></div>' +
+            '<div class="col-md-3"><label class="form-label fw-semibold mb-1">Habitación / Piso *</label><input id="encHab" type="text" class="form-control form-control-sm" value="' + esc(ed.habitacion_piso) + '" placeholder="Ej: Piso 2 - Hab. 204" /></div>' +
+            '<div class="col-md-3"><label class="form-label fw-semibold mb-1">Médico tratante</label><input id="encMed" type="text" class="form-control form-control-sm" value="' + esc(ed.medico_tratante) + '" placeholder="Ej: Dr. Carlos Ruiz" /></div>' +
+            '<div class="col-md-2"><label class="form-label fw-semibold mb-1">Estado general</label><select id="encEst" class="form-select form-select-sm">' +
+              ['Estable', 'En cirugía', 'En recuperación', 'En observación', 'Evolución favorable', 'Alta médica'].map(function (st) {
+                return '<option value="' + st + '"' + (ed.estado_general === st ? ' selected' : '') + '>' + st + '</option>';
+              }).join('') +
+            '</select></div>' +
+            '<div class="col-md-6"><label class="form-label fw-semibold mb-1">Último reporte autorizado para familiares</label><input id="encRep" type="text" class="form-control form-control-sm" value="' + esc(ed.ultimo_reporte) + '" placeholder="Ej: Cirugía concluida sin complicaciones, pasó a recuperación." /></div>' +
+            '<div class="col-md-3"><label class="form-label fw-semibold mb-1">Familiar responsable</label><input id="encFam" type="text" class="form-control form-control-sm" value="' + esc(ed.familiar_autorizado) + '" placeholder="Ej: Ana López" /></div>' +
+            '<div class="col-md-3"><label class="form-label fw-semibold mb-1">WhatsApp familiar (opcional)</label><input id="encTel" type="text" class="form-control form-control-sm" value="' + esc(ed.telefono_familiar) + '" placeholder="Ej: 5217441234567" /></div>' +
+            '<div class="col-md-5"><label class="form-label fw-semibold mb-1">Horario de visitas</label><input id="encVis" type="text" class="form-control form-control-sm" value="' + esc(ed.horario_visita) + '" /></div>' +
+            '<div class="col-md-3"><label class="form-label fw-semibold mb-1">Estado del PIN</label><select id="encAct" class="form-select form-select-sm"><option value="SI"' + (ed.activo ? ' selected' : '') + '>Activo (consultable)</option><option value="NO"' + (!ed.activo ? ' selected' : '') + '>Cerrado / Alta</option></select></div>' +
+            '<div class="col-md-4 d-flex flex-column justify-content-end">' +
+              '<div class="form-check"><input class="form-check-input" type="checkbox" id="encNotifyWa"' + (ed.telefono_familiar ? ' checked' : '') + ' /><label class="form-check-label fw-semibold text-success" for="encNotifyWa">Notificar reporte + PIN por WhatsApp automático</label></div>' +
+              (ed.row_index ? '<div class="form-check"><input class="form-check-input" type="checkbox" id="encRegenPin" /><label class="form-check-label text-secondary" for="encRegenPin">Regenerar PIN de 6 dígitos</label></div>' : '') +
+            '</div>' +
+          '</div>' +
+          '<div class="mt-3 d-flex gap-2 justify-content-end">' +
+            (ed.row_index ? '<button id="encBtnCancel" type="button" class="btn btn-outline-secondary btn-sm">Cancelar</button>' : '') +
+            '<button id="encBtnSave" type="button" class="btn bn-btn-primary btn-sm fw-semibold">' +
+              (ed.row_index ? 'Guardar Actualización' : '+ Registrar Paciente y Generar PIN') +
+            '</button>' +
+          '</div>' +
+        '</div>';
+
+      let rowsHtml = '';
+      list.forEach(function (p) {
+        const estadoBadge = p.estado_general === 'Alta médica'
+          ? '<span class="badge rounded-pill text-bg-secondary">Alta médica</span>'
+          : (p.estado_general === 'En cirugía'
+            ? '<span class="badge rounded-pill text-bg-warning">En cirugía</span>'
+            : '<span class="badge rounded-pill" style="background:#dcfce7;color:#166534;">' + esc(p.estado_general) + '</span>');
+
+        rowsHtml +=
+          '<tr>' +
+            '<td class="small text-nowrap"><code class="fw-bold fs-6 text-success">' + esc(p.pin_acceso) + '</code><div class="text-secondary" style="font-size:11px;">' + esc(p.folio) + '</div></td>' +
+            '<td class="small"><div class="fw-semibold text-dark">' + esc(p.paciente) + '</div><div class="text-secondary" style="font-size:12px;">' + esc(p.habitacion_piso) + ' · ' + esc(p.medico_tratante) + '</div></td>' +
+            '<td class="small">' + estadoBadge + '<div class="text-secondary mt-1" style="font-size:12px;">' + esc(p.ultimo_reporte) + '</div><div class="text-secondary" style="font-size:11px;">Act.: ' + esc(p.ultima_actualizacion) + '</div></td>' +
+            '<td class="small"><div>' + esc(p.familiar_autorizado || '—') + '</div><div class="text-secondary font-monospace" style="font-size:11px;">' + esc(p.telefono_familiar || 'Sin teléfono') + '</div></td>' +
+            '<td class="text-end text-nowrap">' +
+              '<div class="d-inline-flex gap-1">' +
+                '<button type="button" data-enc-copy="' + p.row_index + '" class="btn btn-outline-success btn-sm py-0 px-2" title="Copiar instrucciones con PIN"><i class="bi bi-clipboard"></i> PIN</button>' +
+                '<button type="button" data-enc-edit="' + p.row_index + '" class="btn btn-outline-secondary btn-sm py-0 px-2">Actualizar</button>' +
+                '<button type="button" data-enc-del="' + p.row_index + '" class="btn btn-outline-danger btn-sm py-0 px-2">Eliminar</button>' +
+              '</div>' +
+            '</td>' +
+          '</tr>';
+      });
+
+      const tableHtml =
+        '<div class="bn-card p-3">' +
+          (list.length === 0
+            ? '<div class="py-4 text-center text-secondary small">Aún no hay pacientes encamados registrados. Registra uno arriba para generar su PIN seguro de 6 dígitos.</div>'
+            : '<div class="table-responsive"><table class="table table-hover align-middle mb-0">' +
+                '<thead class="small text-secondary"><tr><th>PIN Privado</th><th>Paciente / Habitación</th><th>Estado y Reporte</th><th>Familiar</th><th class="text-end">Acciones</th></tr></thead>' +
+                '<tbody>' + rowsHtml + '</tbody>' +
+              '</table></div>') +
+        '</div>';
+
+      return formHtml + tableHtml;
+    }
+
+    function renderReagendacionMasiva() {
+      const f = state.massForm;
+      const preview = state.massPreview;
+      const notifs = (state.encData && state.encData.notificaciones) || [];
+
+      const formHtml =
+        '<div class="bn-card p-3 mb-3">' +
+          '<div class="fw-bold small mb-1"><i class="bi bi-broadcast text-warning me-1"></i>Reagendación Masiva por Ausencia o Incapacidad de Médico</div>' +
+          '<div class="small text-secondary mb-3">Filtra las citas médicas afectadas, previsualiza los pacientes y envía avisos automáticos por WhatsApp en lote desde la Raspberry Pi.</div>' +
+          '<div class="row g-2 small">' +
+            '<div class="col-md-4"><label class="form-label fw-semibold mb-1">Médico o Especialidad</label><input id="mrMed" type="text" class="form-control form-control-sm" value="' + esc(f.medico) + '" placeholder="Ej: Pediatría, Reumatología, Dr. Ruiz" /></div>' +
+            '<div class="col-md-3"><label class="form-label fw-semibold mb-1">Fecha / texto afectado (opcional)</label><input id="mrFecha" type="text" class="form-control form-control-sm" value="' + esc(f.fecha) + '" placeholder="Ej: 15/12/2026 o mañana" /></div>' +
+            '<div class="col-md-5"><label class="form-label fw-semibold mb-1">Nueva fecha / horario propuesto (opcional)</label><input id="mrNueva" type="text" class="form-control form-control-sm" value="' + esc(f.nuevaFecha) + '" placeholder="Ej: Jueves 18 de diciembre en el mismo horario" /></div>' +
+            '<div class="col-12"><label class="form-label fw-semibold mb-1">Motivo para informar a los pacientes</label><input id="mrMotivo" type="text" class="form-control form-control-sm" value="' + esc(f.motivo) + '" /></div>' +
+          '</div>' +
+          '<div class="mt-3 d-flex gap-2 justify-content-end">' +
+            '<button id="mrBtnPreview" type="button" class="btn btn-dark btn-sm fw-semibold"><i class="bi bi-search me-1"></i>Previsualizar Citas Afectadas</button>' +
+          '</div>' +
+        '</div>';
+
+      let previewHtml = '';
+      if (preview) {
+        const list = preview.citas || [];
+        if (list.length === 0) {
+          previewHtml = '<div class="alert alert-light border small mb-3">No se encontraron citas pendientes que coincidan con ese filtro.</div>';
+        } else {
+          const rows = list.map(function (c) {
+            const checked = state.massSelected[c.row_index] !== false;
+            return '<tr>' +
+              '<td><input type="checkbox" class="form-check-input mr-chk" data-mr-row="' + c.row_index + '"' + (checked ? ' checked' : '') + ' /></td>' +
+              '<td class="small fw-semibold">' + esc(c.nombre) + '<div class="text-secondary font-monospace" style="font-size:11px;">' + esc(c.telefono) + '</div></td>' +
+              '<td class="small">' + esc(c.especialidad) + '</td>' +
+              '<td class="small">' + esc(c.horario) + '</td>' +
+              '<td class="small"><span class="badge text-bg-light border">' + esc(c.estado) + '</span></td>' +
+            '</tr>';
+          }).join('');
+
+          const selectedCount = list.filter(function (c) { return state.massSelected[c.row_index] !== false; }).length;
+          previewHtml =
+            '<div class="bn-card p-3 mb-3 border-warning">' +
+              '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">' +
+                '<div class="fw-bold small">Citas afectadas encontradas (' + selectedCount + ' seleccionadas de ' + list.length + ')</div>' +
+                '<button id="mrBtnExecute" type="button" class="btn btn-warning btn-sm fw-semibold"' + (selectedCount === 0 ? ' disabled' : '') + '><i class="bi bi-send-fill me-1"></i>Reagendar y Notificar por WhatsApp (' + selectedCount + ')</button>' +
+              '</div>' +
+              '<div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0">' +
+                '<thead class="small text-secondary"><tr><th style="width:32px;"></th><th>Paciente</th><th>Especialidad</th><th>Horario actual</th><th>Estado</th></tr></thead>' +
+                '<tbody>' + rows + '</tbody>' +
+              '</table></div>' +
+            '</div>';
+        }
+      }
+
+      const notifRows = notifs.slice(0, 15).map(function (n) {
+        const stUp = String(n.estado || '').toUpperCase();
+        const b = stUp === 'ENVIADO'
+          ? '<span class="badge text-bg-success">Enviado</span>'
+          : stUp === 'PENDIENTE'
+          ? '<span class="badge text-bg-warning">En cola</span>'
+          : '<span class="badge text-bg-danger">Error</span>';
+        return '<tr>' +
+          '<td class="small text-nowrap text-secondary">' + esc(n.fecha_creacion) + '</td>' +
+          '<td class="small font-monospace">' + esc(n.telefono) + '</td>' +
+          '<td class="small"><span class="badge text-bg-light border">' + esc(n.tipo) + '</span> ' + esc(n.referencia) + '</td>' +
+          '<td class="small">' + b + (n.fecha_envio ? ' <span class="text-secondary" style="font-size:11px;">' + esc(n.fecha_envio) + '</span>' : '') + '</td>' +
+        '</tr>';
+      }).join('');
+
+      const outboxHtml =
+        '<div class="bn-card p-3">' +
+          '<div class="fw-bold small mb-2"><i class="bi bi-whatsapp text-success me-1"></i>Monitor de Notificaciones Automáticas por WhatsApp</div>' +
+          (notifs.length === 0
+            ? '<div class="py-3 text-center text-secondary small">Aún no se han encolado avisos automáticos.</div>'
+            : '<div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead class="small text-secondary"><tr><th>Fecha</th><th>Destino</th><th>Tipo / Ref.</th><th>Estado</th></tr></thead><tbody>' + notifRows + '</tbody></table></div>') +
+        '</div>';
+
+      return formHtml + previewHtml + outboxHtml;
+    }
+
     function bindEvents() {
       const btnRefresh = $el.querySelector('#qfBtnRefresh');
       if (btnRefresh) {
@@ -724,6 +928,194 @@
           if (found) openDeleteDoctorModal(found);
         };
       });
+
+      const btnEncSave = $el.querySelector('#encBtnSave');
+      if (btnEncSave) {
+        btnEncSave.onclick = async function () {
+          const regenEl = $el.querySelector('#encRegenPin');
+          const payload = {
+            org_id: orgId,
+            row_index: state.editingEncamado ? state.editingEncamado.row_index : 0,
+            pin_acceso: state.editingEncamado ? state.editingEncamado.pin_acceso : '',
+            folio: state.editingEncamado ? state.editingEncamado.folio : '',
+            paciente: ($el.querySelector('#encPac').value || '').trim(),
+            habitacion_piso: ($el.querySelector('#encHab').value || '').trim(),
+            medico_tratante: ($el.querySelector('#encMed').value || '').trim(),
+            estado_general: $el.querySelector('#encEst').value,
+            ultimo_reporte: ($el.querySelector('#encRep').value || '').trim(),
+            horario_visita: ($el.querySelector('#encVis').value || '').trim(),
+            familiar_autorizado: ($el.querySelector('#encFam').value || '').trim(),
+            telefono_familiar: ($el.querySelector('#encTel').value || '').trim(),
+            activo: $el.querySelector('#encAct').value === 'SI',
+            regenerar_pin: regenEl ? regenEl.checked : false,
+            notificar_familiar: $el.querySelector('#encNotifyWa').checked,
+          };
+          btnEncSave.disabled = true;
+          btnEncSave.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Guardando...';
+          try {
+            const r = await window.BotApi.post('org_encamado_save', payload, { useTenantShard: true });
+            window.BotApp.toast(r.message);
+            state.editingEncamado = null;
+            await loadData({
+              expectSync: Boolean(r.notified),
+              syncLabel: 'Enviando aviso con PIN al familiar por WhatsApp...',
+            });
+          } catch (e) {
+            btnEncSave.disabled = false;
+            btnEncSave.textContent = state.editingEncamado ? 'Guardar Actualización' : '+ Registrar Paciente y Generar PIN';
+            window.BotApp.toast('Error: ' + e.message);
+          }
+        };
+      }
+
+      const btnEncCancel = $el.querySelector('#encBtnCancel');
+      if (btnEncCancel) {
+        btnEncCancel.onclick = function () {
+          state.editingEncamado = null;
+          draw();
+        };
+      }
+
+      $el.querySelectorAll('[data-enc-edit]').forEach(function (b) {
+        b.onclick = function () {
+          const idx = Number(b.getAttribute('data-enc-edit'));
+          const found = ((state.encData && state.encData.encamados) || []).find(function (x) { return x.row_index === idx; });
+          if (found) {
+            state.editingEncamado = Object.assign({}, found);
+            draw();
+          }
+        };
+      });
+
+      $el.querySelectorAll('[data-enc-copy]').forEach(function (b) {
+        b.onclick = function () {
+          const idx = Number(b.getAttribute('data-enc-copy'));
+          const found = ((state.encData && state.encData.encamados) || []).find(function (x) { return x.row_index === idx; });
+          if (!found) return;
+          const txt =
+            '🏥 Consulta segura de paciente (' + found.paciente + ' - ' + found.habitacion_piso + ')\n' +
+            '🔐 Tu PIN privado de 6 dígitos es: ' + found.pin_acceso + '\n' +
+            'Para consultar actualizaciones por WhatsApp escribe /informe e ingresa este PIN.';
+          navigator.clipboard.writeText(txt).then(function () {
+            window.BotApp.toast('Instrucciones y PIN ' + found.pin_acceso + ' copiados.');
+          });
+        };
+      });
+
+      $el.querySelectorAll('[data-enc-del]').forEach(function (b) {
+        b.onclick = function () {
+          const idx = Number(b.getAttribute('data-enc-del'));
+          const found = ((state.encData && state.encData.encamados) || []).find(function (x) { return x.row_index === idx; });
+          if (!found) return;
+          window.BotApp.openModal(
+            'Eliminar registro de paciente encamado',
+            '<p class="small mb-0">¿Eliminar la ficha de <strong>' + esc(found.paciente) + '</strong> (' + esc(found.habitacion_piso) + ')? El PIN <code>' + esc(found.pin_acceso) + '</code> dejará de funcionar inmediatamente.</p>',
+            '<button class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>' +
+            '<button class="btn btn-danger btn-sm fw-semibold" id="btnConfirmDelEnc">Eliminar registro</button>'
+          );
+          document.getElementById('btnConfirmDelEnc').onclick = async function () {
+            window.BotApp.closeModal();
+            try {
+              const r = await window.BotApi.post('org_encamado_delete', { org_id: orgId, row_index: idx }, { useTenantShard: true });
+              window.BotApp.toast(r.message);
+              await loadData();
+            } catch (e) { window.BotApp.toast('Error: ' + e.message); }
+          };
+        };
+      });
+
+      const btnMrPrev = $el.querySelector('#mrBtnPreview');
+      if (btnMrPrev) {
+        btnMrPrev.onclick = async function () {
+          state.massForm = {
+            medico: ($el.querySelector('#mrMed').value || '').trim(),
+            fecha: ($el.querySelector('#mrFecha').value || '').trim(),
+            nuevaFecha: ($el.querySelector('#mrNueva').value || '').trim(),
+            motivo: ($el.querySelector('#mrMotivo').value || '').trim(),
+          };
+          btnMrPrev.disabled = true;
+          btnMrPrev.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Buscando...';
+          try {
+            const r = await window.BotApi.post(
+              'org_reagendar_preview',
+              { org_id: orgId, medico_especialidad: state.massForm.medico, fecha_afectada: state.massForm.fecha },
+              { useTenantShard: true }
+            );
+            state.massPreview = r;
+            state.massSelected = {};
+            (r.citas || []).forEach(function (c) { state.massSelected[c.row_index] = true; });
+            draw();
+          } catch (e) {
+            btnMrPrev.disabled = false;
+            btnMrPrev.textContent = 'Previsualizar Citas Afectadas';
+            window.BotApp.toast('Error: ' + e.message);
+          }
+        };
+      }
+
+      $el.querySelectorAll('.mr-chk').forEach(function (chk) {
+        chk.onchange = function () {
+          const rIdx = Number(chk.getAttribute('data-mr-row'));
+          state.massSelected[rIdx] = chk.checked;
+          draw();
+        };
+      });
+
+      const btnMrExec = $el.querySelector('#mrBtnExecute');
+      if (btnMrExec) {
+        btnMrExec.onclick = function () {
+          const list = (state.massPreview && state.massPreview.citas) || [];
+          const selectedIds = list
+            .filter(function (c) { return state.massSelected[c.row_index] !== false; })
+            .map(function (c) { return c.row_index; });
+          if (!selectedIds.length) return;
+
+          state.massForm.nuevaFecha = ($el.querySelector('#mrNueva').value || '').trim();
+          state.massForm.motivo = ($el.querySelector('#mrMotivo').value || '').trim();
+
+          window.BotApp.openModal(
+            'Confirmar Reagendación Masiva',
+            '<div class="small">' +
+              '<p class="mb-2">Se reprogramarán <strong>' + selectedIds.length + ' citas</strong> y el bot enviará un <strong>aviso automático por WhatsApp</strong> a cada paciente seleccionado.</p>' +
+              '<div class="bn-stat-box">' +
+                '<div><strong>Motivo:</strong> ' + esc(state.massForm.motivo || 'Fuerza mayor') + '</div>' +
+                (state.massForm.nuevaFecha ? '<div><strong>Nueva propuesta:</strong> ' + esc(state.massForm.nuevaFecha) + '</div>' : '') +
+              '</div>' +
+            '</div>',
+            '<button class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>' +
+            '<button class="btn btn-warning btn-sm fw-semibold" id="btnConfirmMassExec"><i class="bi bi-send-fill me-1"></i>Enviar avisos ahora</button>'
+          );
+
+          document.getElementById('btnConfirmMassExec').onclick = async function () {
+            const b = this;
+            b.disabled = true;
+            b.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Encolando...';
+            try {
+              const r = await window.BotApi.post(
+                'org_reagendar_masivo',
+                {
+                  org_id: orgId,
+                  row_indexes: selectedIds,
+                  motivo: state.massForm.motivo,
+                  nueva_fecha: state.massForm.nuevaFecha,
+                },
+                { useTenantShard: true }
+              );
+              window.BotApp.closeModal();
+              window.BotApp.toast(r.message);
+              state.massPreview = null;
+              await loadData({
+                expectSync: true,
+                syncLabel: 'Enviando notificaciones automáticas de reagendación por WhatsApp...',
+              });
+            } catch (e) {
+              b.disabled = false;
+              b.textContent = 'Enviar avisos ahora';
+              window.BotApp.toast('Error: ' + e.message);
+            }
+          };
+        };
+      }
     }
 
     try {
