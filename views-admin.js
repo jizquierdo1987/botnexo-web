@@ -1342,22 +1342,72 @@
           '</div>' +
         '</div></div>' : '');
 
-    $el.querySelectorAll('[data-bot-cmd]').forEach(function (b) {
-      b.onclick = async function () {
-        const cmd = b.getAttribute('data-bot-cmd');
-        if (cmd === 'CERRAR_SESION' && !confirm('¿Cerrar la sesión de WhatsApp y generar un nuevo QR?')) return;
-        const prevText = b.textContent;
-        b.disabled = true;
-        b.textContent = 'Aplicando...';
+    function pollBotCommandUntilDone(attempt) {
+      if (attempt > 8 || adminTab !== 'conexion') return;
+      setTimeout(async function () {
+        if (adminTab !== 'conexion') return;
         try {
-          const r = await window.BotApi.post('org_bot_command', { org_id: orgData.organization.org_id, command: cmd }, { useTenantShard: true });
-          window.BotApp.toast(r.message);
-          await renderOrgAdmin($app);
+          const fresh = await window.BotApi.post(
+            'org_dashboard',
+            { org_id: orgData.organization.org_id },
+            { useTenantShard: true }
+          );
+          const prevRes = (orgData.system && orgData.system.comando_resultado) || '';
+          const nextRes = (fresh.system && fresh.system.comando_resultado) || '';
+          const changed =
+            prevRes !== nextRes ||
+            Boolean(orgData.system && orgData.system.bot_pausado) !== Boolean(fresh.system && fresh.system.bot_pausado) ||
+            (orgData.system && orgData.system.modelo_ia) !== (fresh.system && fresh.system.modelo_ia) ||
+            (orgData.system && orgData.system.estado_whatsapp) !== (fresh.system && fresh.system.estado_whatsapp) ||
+            (orgData.system && orgData.system.qr_base64) !== (fresh.system && fresh.system.qr_base64);
+
+          orgData = fresh;
+          drawOrgShell($app);
+          if (!changed) pollBotCommandUntilDone(attempt + 1);
+          else if (nextRes) window.BotApp.toast(nextRes);
         } catch (e) {
-          b.disabled = false;
-          b.textContent = prevText;
-          window.BotApp.toast('Error: ' + e.message);
+          pollBotCommandUntilDone(attempt + 1);
         }
+      }, 3500);
+    }
+
+    async function runBotCmd(cmd, b) {
+      const prevText = b.textContent;
+      b.disabled = true;
+      b.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Aplicando...';
+      try {
+        const r = await window.BotApi.post(
+          'org_bot_command',
+          { org_id: orgData.organization.org_id, command: cmd },
+          { useTenantShard: true }
+        );
+        window.BotApp.toast(r.message + ' Actualizando estado automáticamente...');
+        await renderOrgAdmin($app);
+        pollBotCommandUntilDone(1);
+      } catch (e) {
+        b.disabled = false;
+        b.textContent = prevText;
+        window.BotApp.toast('Error: ' + e.message);
+      }
+    }
+
+    $el.querySelectorAll('[data-bot-cmd]').forEach(function (b) {
+      b.onclick = function () {
+        const cmd = b.getAttribute('data-bot-cmd');
+        if (cmd === 'CERRAR_SESION') {
+          window.BotApp.openModal(
+            'Cerrar sesión de WhatsApp',
+            '<p class="small mb-0">Se desconectará el número actual y la Raspberry Pi generará un <strong>nuevo código QR</strong> en unos segundos. ¿Deseas continuar?</p>',
+            '<button class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>' +
+            '<button class="btn btn-danger btn-sm fw-semibold" id="btnConfirmLogoutWa">Sí, generar nuevo QR</button>'
+          );
+          document.getElementById('btnConfirmLogoutWa').onclick = function () {
+            window.BotApp.closeModal();
+            runBotCmd(cmd, b);
+          };
+          return;
+        }
+        runBotCmd(cmd, b);
       };
     });
 
@@ -1366,7 +1416,9 @@
       const mSel = document.getElementById('byokMod');
       const fillMod = function (prov, cur) {
         const arr = AI_PRESETS[prov] || AI_PRESETS.openai;
-        mSel.innerHTML = arr.map(function (m) { return '<option value="' + m + '"' + (m === cur ? ' selected' : '') + '>' + m + '</option>'; }).join('');
+        mSel.innerHTML = arr.map(function (m) {
+          return '<option value="' + m + '"' + (m === cur ? ' selected' : '') + '>' + m + '</option>';
+        }).join('');
       };
       document.getElementById('byokModo').value = soloByok ? 'PROPIA' : ai.modo;
       pSel.value = ai.proveedor;
@@ -1387,26 +1439,39 @@
 
       const btnClear = document.getElementById('btnClearByok');
       if (btnClear) {
-        btnClear.onclick = async function () {
+        btnClear.onclick = function () {
           const msg = soloByok
-            ? '¿Eliminar tu API Key guardada? El asistente IA se detendrá (consumo $0) y solo responderá los comandos directos hasta que ingreses una nueva clave.'
-            : '¿Eliminar tu API Key propia y volver al Plan del Servidor?';
-          if (!confirm(msg)) return;
-          try {
-            const r = await window.BotApi.post('org_save_ai_byok', {
-              org_id: orgData.organization.org_id,
-              modo: soloByok ? 'PROPIA' : 'SERVIDOR',
-              proveedor: pSel.value,
-              modelo: mSel.value,
-              clearKey: true
-            }, { useTenantShard: true });
-            window.BotApp.toast(r.message);
-            renderOrgAdmin($app);
-          } catch (e) { window.BotApp.toast('Error: ' + e.message); }
+            ? 'El asistente IA se detendrá (consumo $0) y solo responderá los comandos directos hasta que ingreses una nueva clave.'
+            : 'Se eliminará tu API Key propia y el bot volverá al Plan del Servidor.';
+          window.BotApp.openModal(
+            'Eliminar API Key guardada',
+            '<p class="small mb-0">' + msg + '</p>',
+            '<button class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>' +
+            '<button class="btn btn-danger btn-sm fw-semibold" id="btnConfirmClearKey">Eliminar API Key</button>'
+          );
+          document.getElementById('btnConfirmClearKey').onclick = async function () {
+            window.BotApp.closeModal();
+            try {
+              const r = await window.BotApi.post('org_save_ai_byok', {
+                org_id: orgData.organization.org_id,
+                modo: soloByok ? 'PROPIA' : 'SERVIDOR',
+                proveedor: pSel.value,
+                modelo: mSel.value,
+                clearKey: true
+              }, { useTenantShard: true });
+              window.BotApp.toast(r.message);
+              await renderOrgAdmin($app);
+              pollBotCommandUntilDone(1);
+            } catch (e) { window.BotApp.toast('Error: ' + e.message); }
+          };
         };
       }
 
       document.getElementById('btnSaveByok').onclick = async function () {
+        const btn = this;
+        const prevText = btn.textContent;
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Guardando...';
         try {
           const r = await window.BotApi.post('org_save_ai_byok', {
             org_id: orgData.organization.org_id,
@@ -1416,8 +1481,13 @@
             apiKey: document.getElementById('byokKey').value.trim()
           }, { useTenantShard: true });
           window.BotApp.toast(r.message);
-          renderOrgAdmin($app);
-        } catch (e) { window.BotApp.toast('Error: ' + e.message); }
+          await renderOrgAdmin($app);
+          pollBotCommandUntilDone(1);
+        } catch (e) {
+          btn.disabled = false;
+          btn.textContent = prevText;
+          window.BotApp.toast('Error: ' + e.message);
+        }
       };
     }
   }
