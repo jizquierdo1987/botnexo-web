@@ -350,11 +350,17 @@
         '</select>'
       : '';
 
+    const isSalud = String(org.rubro || '').toLowerCase() === 'salud';
+    if (isSalud && adminTab === 'mapa') adminTab = 'quirofanos';
+    if (!isSalud && adminTab === 'quirofanos') adminTab = 'mapa';
+
     const tabs = [
       { id: 'resumen', label: 'Resumen', icon: 'bi-grid' },
       { id: 'tickets', label: ind.queues.Ventas + ' y ' + ind.queues.Reparaciones, icon: 'bi-kanban' },
       { id: 'chats', label: 'Conversaciones IA', icon: 'bi-chat-dots' },
-      { id: 'mapa', label: 'Mapa GPS', icon: 'bi-geo-alt' }
+      isSalud
+        ? { id: 'quirofanos', label: 'Quirófanos y Médicos', icon: 'bi-hospital' }
+        : { id: 'mapa', label: 'Mapa GPS', icon: 'bi-geo-alt' }
     ];
     if (isAdmin) {
       tabs.push({ id: 'conexion', label: 'Conexión QR y Motor IA', icon: 'bi-qr-code' });
@@ -403,6 +409,13 @@
     if (adminTab === 'resumen') renderTabResumen($body, $app);
     else if (adminTab === 'tickets') renderTabTickets($body, $app);
     else if (adminTab === 'chats') renderTabChats($body, $app);
+    else if (adminTab === 'quirofanos') {
+      if (window.BotQuirofanosUI && window.BotQuirofanosUI.render) {
+        window.BotQuirofanosUI.render($body, orgData);
+      } else {
+        $body.innerHTML = '<div class="alert alert-warning small">Falta cargar <code>quirofanos-ui.js</code> en index.html.</div>';
+      }
+    }
     else if (adminTab === 'mapa') renderTabMapa($body);
     else if (adminTab === 'conexion') renderTabConexion($body, $app);
     else if (adminTab === 'conocimiento') renderTabConocimiento($body, $app);
@@ -577,14 +590,20 @@
   function classifyConversation(c) {
     const act = String(c.accion_ia || '').toLowerCase();
     const txt = (String(c.mensaje_cliente || '') + ' ' + String(c.respuesta_bot || '')).toLowerCase();
+    if (act.indexOf('quirofano') !== -1 || act.indexOf('cirugia') !== -1) {
+      return { key: 'quirofano', derived: true };
+    }
     if (act.indexOf('contrat') !== -1 || act.indexOf('venta') !== -1 || act.indexOf('cita') !== -1) {
       return { key: 'ventas', derived: true };
     }
-    if (act.indexOf('soporte') !== -1 || act.indexOf('repara') !== -1) {
+    if (act.indexOf('soporte') !== -1 || act.indexOf('repara') !== -1 || act.indexOf('consulta_salud') !== -1) {
       return { key: 'soporte', derived: true };
     }
-    if (act.indexOf('asesor') !== -1 || act.indexOf('agente') !== -1) {
+    if (act.indexOf('asesor') !== -1 || act.indexOf('agente') !== -1 || act.indexOf('recepcion') !== -1) {
       return { key: 'agente', derived: true };
+    }
+    if (/(quir[oó]fano|cirug[ií]a|sala quir[uú]rgica)/.test(txt)) {
+      return { key: 'quirofano', derived: false };
     }
     if (/(contratar|plan|planes|megas|mbps|tarifa|precio|instalaci|cobertura|cita|agendar|pedido|comprar)/.test(txt)) {
       return { key: 'ventas', derived: false };
@@ -592,7 +611,7 @@
     if (/(sin internet|falla|daño|dano|luz roja|los|lento|lentitud|soporte|reparaci|averia|avería|no funciona|router|ont)/.test(txt)) {
       return { key: 'soporte', derived: false };
     }
-    if (/(asesor|agente|humano|factura|reclamo|reconexi|titular)/.test(txt)) {
+    if (/(asesor|agente|humano|recepci|factura|reclamo|reconexi|titular)/.test(txt)) {
       return { key: 'agente', derived: false };
     }
     return { key: 'general', derived: false };
@@ -601,6 +620,7 @@
   function getCategoryMeta(catKey, ind) {
     const q = (ind && ind.queues) || { Ventas: 'Ventas', Reparaciones: 'Soporte', Agente: 'Asesor Humano' };
     const map = {
+      quirofano: { label: 'Quirófanos', color: '#0f766e', badgeCls: 'text-bg-info-subtle text-info-emphasis border border-info-subtle', icon: 'bi-hospital' },
       ventas: { label: q.Ventas, color: '#10b981', badgeCls: 'bn-cat-ventas', icon: 'bi-cart-check' },
       soporte: { label: q.Reparaciones, color: '#ef4444', badgeCls: 'bn-cat-soporte', icon: 'bi-tools' },
       agente: { label: q.Agente, color: '#f59e0b', badgeCls: 'bn-cat-agente', icon: 'bi-headset' },
@@ -710,9 +730,12 @@
       { id: 'todas', label: 'Todas las categorías' },
       { id: 'ventas', label: ind.queues.Ventas },
       { id: 'soporte', label: ind.queues.Reparaciones },
-      { id: 'agente', label: ind.queues.Agente },
-      { id: 'general', label: 'General IA' }
+      { id: 'agente', label: ind.queues.Agente }
     ];
+    if (String(orgData.organization.rubro || '').toLowerCase() === 'salud') {
+      catOptions.push({ id: 'quirofano', label: 'Quirófanos' });
+    }
+    catOptions.push({ id: 'general', label: 'General IA' });
 
     $el.innerHTML =
       '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">' +
@@ -1362,27 +1385,28 @@
         } catch (e) { window.BotApp.toast('Error: ' + e.message); }
       };
 
+      const btnClear = document.getElementById('btnClearByok');
+      if (btnClear) {
+        btnClear.onclick = async function () {
+          const msg = soloByok
+            ? '¿Eliminar tu API Key guardada? El asistente IA se detendrá (consumo $0) y solo responderá los comandos directos hasta que ingreses una nueva clave.'
+            : '¿Eliminar tu API Key propia y volver al Plan del Servidor?';
+          if (!confirm(msg)) return;
+          try {
+            const r = await window.BotApi.post('org_save_ai_byok', {
+              org_id: orgData.organization.org_id,
+              modo: soloByok ? 'PROPIA' : 'SERVIDOR',
+              proveedor: pSel.value,
+              modelo: mSel.value,
+              clearKey: true
+            }, { useTenantShard: true });
+            window.BotApp.toast(r.message);
+            renderOrgAdmin($app);
+          } catch (e) { window.BotApp.toast('Error: ' + e.message); }
+        };
+      }
+
       document.getElementById('btnSaveByok').onclick = async function () {
-        const btnClear = document.getElementById('btnClearByok');
-        if (btnClear) {
-          btnClear.onclick = async function () {
-            const msg = soloByok
-              ? '¿Eliminar tu API Key guardada? El asistente IA se detendrá (consumo $0) y solo responderá los comandos directos hasta que ingreses una nueva clave.'
-              : '¿Eliminar tu API Key propia y volver al Plan del Servidor?';
-            if (!confirm(msg)) return;
-            try {
-              const r = await window.BotApi.post('org_save_ai_byok', {
-                org_id: orgData.organization.org_id,
-                modo: soloByok ? 'PROPIA' : 'SERVIDOR',
-                proveedor: pSel.value,
-                modelo: mSel.value,
-                clearKey: true
-              }, { useTenantShard: true });
-              window.BotApp.toast(r.message);
-              renderOrgAdmin($app);
-            } catch (e) { window.BotApp.toast('Error: ' + e.message); }
-          };
-        }
         try {
           const r = await window.BotApi.post('org_save_ai_byok', {
             org_id: orgData.organization.org_id,
