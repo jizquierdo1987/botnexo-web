@@ -1,7 +1,7 @@
 window.BOTNEXO_CONFIG = {
   // Pega aquí la URL /exec de tu proyecto Google Apps Script Standalone (BotNexo-API)
   //API_BASE_URL: 'https://script.google.com/macros/s/AKfycbwQwDAJPDuNaI3dGLa6ELJB_w5zoHdpfcJKFBV4MxmyAXPrpzS_Yy3kj1O0b2ZTwI9P/exec',
-  API_URL: 'https://api-bots.appnexo.dev',
+  API_BASE_URL: 'https://api-bots.appnexo.dev',
   PLATFORM_HOSTS: [
     'bots.telecom.appnexo.dev',
     'bots.appnexo.dev',
