@@ -82,6 +82,190 @@
     a.click();
   }
 
+
+  function paymentBadge(estado) {
+    const s = String(estado || 'Pendiente');
+    if (s === 'Aprobado') return '<span class="badge rounded-pill" style="background:#dcfce7;color:#166534;">Aprobado</span>';
+    if (s === 'Rechazado') return '<span class="badge rounded-pill" style="background:#fee2e2;color:#991b1b;">Rechazado</span>';
+    return '<span class="badge rounded-pill" style="background:#fef3c7;color:#92400e;">Pendiente</span>';
+  }
+
+  function notifBadge(estado) {
+    const s = String(estado || 'PENDIENTE').toUpperCase();
+    if (s === 'ENVIADO') return '<span class="badge text-bg-success">Enviado</span>';
+    if (s === 'ERROR') return '<span class="badge text-bg-danger">Error</span>';
+    return '<span class="badge text-bg-warning">En cola</span>';
+  }
+
+  function compressReceiptImageToBase64(file) {
+    return new Promise(function (resolve, reject) {
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = function () {
+        try {
+          const maxW = 720;
+          const scale = img.naturalWidth > maxW ? (maxW / img.naturalWidth) : 1;
+          const cw = Math.max(1, Math.round(img.naturalWidth * scale));
+          const ch = Math.max(1, Math.round(img.naturalHeight * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = cw;
+          canvas.height = ch;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, cw, ch);
+          ctx.drawImage(img, 0, 0, cw, ch);
+          URL.revokeObjectURL(url);
+
+          let q = 0.72;
+          let dataUrl = canvas.toDataURL('image/jpeg', q);
+          let b64 = dataUrl.split(',')[1] || '';
+          while (b64.length > 44000 && q > 0.25) {
+            q -= 0.12;
+            dataUrl = canvas.toDataURL('image/jpeg', q);
+            b64 = dataUrl.split(',')[1] || '';
+          }
+          if (b64.length > 48000) {
+            return reject(new Error('La imagen es demasiado grande. Intenta con una captura más ligera.'));
+          }
+          resolve({ mime: 'image/jpeg', base64: b64 });
+        } catch (err) {
+          URL.revokeObjectURL(url);
+          reject(err);
+        }
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(url);
+        reject(new Error('No se pudo leer el archivo de imagen.'));
+      };
+      img.src = url;
+    });
+  }
+
+  function parseCsvText(rawText) {
+    const text = String(rawText || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const firstLine = text.split('\n').find(function (l) { return l.trim().length > 0; }) || '';
+    const semiCount = (firstLine.match(/;/g) || []).length;
+    const commaCount = (firstLine.match(/,/g) || []).length;
+    const delim = semiCount > commaCount ? ';' : ',';
+
+    const rows = [];
+    let curRow = [];
+    let curVal = '';
+    let inQuotes = false;
+
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      const nxt = text[i + 1];
+      if (inQuotes) {
+        if (ch === '"' && nxt === '"') { curVal += '"'; i++; }
+        else if (ch === '"') { inQuotes = false; }
+        else { curVal += ch; }
+      } else {
+        if (ch === '"') { inQuotes = true; }
+        else if (ch === delim) { curRow.push(curVal.trim()); curVal = ''; }
+        else if (ch === '\n') {
+          curRow.push(curVal.trim());
+          if (curRow.some(function (x) { return x !== ''; })) rows.push(curRow);
+          curRow = [];
+          curVal = '';
+        } else { curVal += ch; }
+      }
+    }
+    curRow.push(curVal.trim());
+    if (curRow.some(function (x) { return x !== ''; })) rows.push(curRow);
+    return rows;
+  }
+
+  function mapCsvRowsToClients(rawText) {
+    const matrix = parseCsvText(rawText);
+    if (matrix.length < 2) return [];
+    const normHdr = function (s) {
+      return String(s || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_|_$/g, '');
+    };
+    const headers = matrix[0].map(normHdr);
+
+    const aliases = {
+      contrato: ['contrato', 'n_contrato', 'num_contrato', 'codigo', 'id_cliente', 'id', 'servicio', 'cuenta'],
+      cedula_id: ['cedula_id', 'cedula', 'ruc', 'dni', 'identificacion', 'documento', 'curp', 'rfc', 'ci'],
+      nombre: ['nombre', 'nombre_completo', 'cliente', 'abonado', 'titular', 'razon_social'],
+      whatsapp: ['whatsapp', 'telefono', 'celular', 'movil', 'contacto', 'phone', 'tel'],
+      plan: ['plan', 'plan_contratado', 'paquete', 'velocidad', 'perfil'],
+      mensualidad: ['mensualidad', 'tarifa', 'precio', 'valor', 'cuota', 'monto_plan'],
+      dia_corte: ['dia_corte', 'corte', 'fecha_corte', 'vencimiento'],
+      saldo_pendiente: ['saldo_pendiente', 'saldo', 'deuda', 'por_pagar', 'pendiente', 'balance'],
+      estado_servicio: ['estado_servicio', 'estado', 'status', 'situacion'],
+      sector_nodo: ['sector_nodo', 'sector', 'nodo', 'nap', 'caja_nap', 'zona', 'barrio'],
+      ultimo_pago: ['ultimo_pago', 'fecha_ultimo_pago', 'ultimo_abono'],
+      notas: ['notas', 'observaciones', 'comentario'],
+      ont_serie: ['ont_serie', 'serie_ont', 'onu_serie', 'onu', 'ont', 'serie', 'sn'],
+      ont_modelo: ['ont_modelo', 'modelo_ont', 'modelo_onu', 'modelo', 'equipo']
+    };
+
+    const colMap = {};
+    Object.keys(aliases).forEach(function (field) {
+      for (let i = 0; i < headers.length; i++) {
+        if (aliases[field].indexOf(headers[i]) !== -1) {
+          colMap[field] = i;
+          break;
+        }
+      }
+    });
+
+    const out = [];
+    for (let r = 1; r < matrix.length; r++) {
+      const row = matrix[r];
+      const get = function (f) {
+        const idx = colMap[f];
+        return idx !== undefined && idx < row.length ? String(row[idx] || '').trim() : '';
+      };
+      const nombre = get('nombre');
+      const contrato = get('contrato');
+      if (!nombre && !contrato) continue;
+      out.push({
+        contrato: contrato,
+        cedula_id: get('cedula_id'),
+        nombre: nombre,
+        whatsapp: get('whatsapp'),
+        plan: get('plan'),
+        mensualidad: get('mensualidad'),
+        dia_corte: get('dia_corte'),
+        saldo_pendiente: get('saldo_pendiente'),
+        estado_servicio: get('estado_servicio'),
+        sector_nodo: get('sector_nodo'),
+        ultimo_pago: get('ultimo_pago'),
+        notas: get('notas'),
+        ont_serie: get('ont_serie'),
+        ont_modelo: get('ont_modelo')
+      });
+    }
+    return out;
+  }
+
+  function downloadClientsCsvTemplate(orgSlug) {
+    const headers = [
+      'contrato', 'cedula_id', 'nombre', 'whatsapp', 'plan', 'mensualidad',
+      'dia_corte', 'saldo_pendiente', 'estado_servicio', 'sector_nodo',
+      'ultimo_pago', 'notas', 'ont_serie', 'ont_modelo'
+    ];
+    const sample = [
+      ['GN-2001', '1900112233', 'Ana Lucía Paredes', '593991112233', 'Plan GoPlus 850 Mbps', '23.90', 'Día 05 de cada mes', '0', 'Activo', 'Barrio Norte / NAP-04', '03/12/2026', 'Migrado desde Excel', 'HWTC90112233', 'Huawei EG8145X6'],
+      ['GN-2002', '1900445566', 'Pedro Antonio Loja', '593982223344', 'Plan GoEssencial 700 Mbps', '19.90', 'Día 10 de cada mes', '19.90', 'En mora', 'Sector Sur / NAP-08', '10/11/2026', '1 factura pendiente', 'ZTEG88223344', 'ZTE F6600P']
+    ];
+    const csvLines = [headers.join(',')].concat(sample.map(function (r) {
+      return r.map(function (v) { return '"' + String(v).replace(/"/g, '""') + '"'; }).join(',');
+    }));
+    const blob = new Blob(['\uFEFF' + csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'plantilla_clientes_' + (orgSlug || 'isp') + '.csv';
+    a.click();
+  }
+
   // ============================================================================
   // ESCÁNER DE CÓDIGO DE BARRAS / QR WEB v3 (HD + Zoom/Linterna + Foto HD iOS)
   // ============================================================================
@@ -472,13 +656,22 @@
     const orgId = orgData && orgData.organization ? orgData.organization.org_id : '';
     const orgSlug = orgData && orgData.organization ? orgData.organization.slug : 'isp';
     const state = {
-      subtab: 'tickets', // 'tickets' | 'clientes' | 'onts' | 'materiales' | 'tecnicos'
+      subtab: 'tickets', // 'tickets' | 'clientes' | 'pagos' | 'avisos' | 'onts' | 'materiales' | 'tecnicos'
       ticketStatus: 'TODOS',
       ticketSearch: '',
       clientStatus: 'TODOS',
       clientSearch: '',
       ontStatus: 'TODOS',
       ontSearch: '',
+      payStatus: 'TODOS',
+      paySearch: '',
+      noticeSector: 'TODOS',
+      noticeEstado: 'TODOS',
+      noticeSearch: '',
+      noticeTipo: 'ISP_AVISO_NAP',
+      noticeRef: 'Mantenimiento Nodo NAP',
+      noticeText: '🔧 *Aviso Técnico — {empresa}*\n\nHola {nombre}, informamos trabajos de mantenimiento preventivo en el sector *{sector}*. El servicio podría presentar intermitencia breve y se restablecerá automáticamente.\n\nAgradecemos tu comprensión.',
+      noticeExcluded: {},
       editingClient: null,
       editingTech: null,
       editingMat: null,
@@ -502,7 +695,8 @@
     function needsSync(d) {
       if (!d) return false;
       const cmd = String(d.bot_command || 'NINGUNO').toUpperCase();
-      return cmd === 'RECARGAR_ISP_CLIENTES' || cmd === 'ENVIAR_NOTIFICACIONES';
+      const pendNot = Number(d.notificaciones_pendientes || (d.stats && d.stats.notificaciones_pendientes) || 0);
+      return pendNot > 0 || cmd === 'RECARGAR_ISP_CLIENTES' || cmd === 'ENVIAR_NOTIFICACIONES';
     }
 
     function scheduleAutoSync(label) {
@@ -513,7 +707,7 @@
       state.syncTimer = setTimeout(async function () {
         if (!document.body.contains($el)) { stopAutoSync(); return; }
         const activeId = document.activeElement ? document.activeElement.id : '';
-        if (/^(cli|tec|isp|mat|mov|ont)/.test(activeId)) { scheduleAutoSync(state.syncLabel); return; }
+        if (/^(cli|tec|isp|mat|mov|ont|pay|av)/.test(activeId)) { scheduleAutoSync(state.syncLabel); return; }
 
         state.syncAttempts++;
         try {
@@ -891,6 +1085,193 @@
       updateLink();
     }
 
+
+    async function openPaymentProofModal(pg) {
+      window.BotApp.openModal(
+        'Comprobante ' + pg.pago_id + ' — ' + pg.nombre,
+        '<div class="text-center py-4 small text-secondary"><div class="spinner-border spinner-border-sm text-success me-2"></div>Cargando imagen del comprobante...</div>',
+        '<button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cerrar</button>'
+      );
+      try {
+        const res = await window.BotApi.post('org_isp_payment_proof', { org_id: orgId, row_index: pg.row_index }, { useTenantShard: true });
+        window.BotApp.openModal(
+          'Comprobante ' + res.pago_id + ' — ' + res.nombre,
+          '<div class="bn-stat-box small mb-2">' +
+            '<div class="d-flex justify-content-between"><span>Contrato: <strong>' + esc(res.contrato || '-') + '</strong></span><span>Monto: <strong class="text-success">' + esc(fmtMoney(res.monto, (state.data && state.data.moneda) || 'USD')) + '</strong></span></div>' +
+            '<div class="text-secondary mt-1">Referencia: <strong>' + esc(res.referencia || '-') + '</strong></div>' +
+          '</div>' +
+          '<div class="text-center"><img src="' + esc(res.data_url) + '" class="img-fluid rounded-3 border" style="max-height:65vh;object-fit:contain;" alt="Comprobante" /></div>',
+          '<button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cerrar</button>' +
+          (pg.estado === 'Pendiente'
+            ? '<button type="button" class="btn btn-success btn-sm fw-semibold" id="proofGoApprove"><i class="bi bi-check-lg me-1"></i>Aprobar Pago</button>'
+            : '')
+        );
+        const btnGo = document.getElementById('proofGoApprove');
+        if (btnGo) {
+          btnGo.onclick = function () {
+            window.BotApp.closeModal();
+            setTimeout(function () { openReviewPaymentModal(pg, 'Aprobado'); }, 180);
+          };
+        }
+      } catch (e) {
+        window.BotApp.toast('Error: ' + e.message);
+        window.BotApp.closeModal();
+      }
+    }
+
+    function openReviewPaymentModal(pg, decision) {
+      const isApprove = decision === 'Aprobado';
+      const moneda = (state.data && state.data.moneda) || 'USD';
+      const dupWarn = Array.isArray(pg.duplicate_ref_ids) && pg.duplicate_ref_ids.length
+        ? '<div class="alert alert-danger py-2 px-3 small mb-2"><i class="bi bi-exclamation-triangle-fill me-1"></i><strong>Alerta de referencia repetida:</strong> esta referencia ya aparece en ' + esc(pg.duplicate_ref_ids.join(', ')) + '. Verifica en tu banco antes de aprobar.</div>'
+        : '';
+
+      window.BotApp.openModal(
+        (isApprove ? 'Aprobar Pago ' : 'Rechazar Comprobante ') + pg.pago_id,
+        dupWarn +
+        '<div class="bn-stat-box small mb-3">' +
+          '<div class="d-flex justify-content-between py-1 border-bottom"><span class="text-secondary">Abonado / Contrato:</span><strong>' + esc(pg.nombre) + (pg.contrato ? (' (' + esc(pg.contrato) + ')') : '') + '</strong></div>' +
+          '<div class="d-flex justify-content-between py-1 border-bottom"><span class="text-secondary">Referencia reportada:</span><strong>' + esc(pg.referencia || '-') + '</strong></div>' +
+          '<div class="d-flex justify-content-between py-1"><span class="text-secondary">Monto reportado:</span><strong class="text-success">' + esc(fmtMoney(pg.monto, moneda)) + '</strong></div>' +
+        '</div>' +
+        (isApprove
+          ? '<div class="row g-2 small mb-2">' +
+              '<div class="col-md-5"><label class="form-label fw-semibold mb-1">Monto verificado</label><input id="revPayMonto" type="number" step="0.01" class="form-control form-control-sm" value="' + esc(pg.monto) + '" /></div>' +
+              '<div class="col-md-7"><label class="form-label fw-semibold mb-1">Aplicación en Clientes_ISP</label><select id="revPayModo" class="form-select form-select-sm"><option value="SALDAR">Saldar cuenta ($0) y Activar servicio</option><option value="ABONAR">Abonar este monto al saldo pendiente</option></select></div>' +
+            '</div>'
+          : '') +
+        '<div class="small mb-2">' +
+          '<label class="form-label fw-semibold mb-1">' + (isApprove ? 'Nota interna / recibo (opcional)' : 'Motivo del rechazo * (se enviará al cliente)') + '</label>' +
+          '<textarea id="revPayNota" rows="2" class="form-control form-control-sm" placeholder="' + (isApprove ? 'Ej: Acreditado en Banco Pichincha' : 'Ej: Comprobante ilegible o monto incompleto') + '"></textarea>' +
+        '</div>' +
+        '<div class="form-check small"><input class="form-check-input" type="checkbox" id="revPayWa" checked /><label class="form-check-label fw-semibold text-success" for="revPayWa">Enviar aviso automático al WhatsApp del cliente</label></div>',
+        '<button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>' +
+        '<button type="button" class="btn ' + (isApprove ? 'btn-success' : 'btn-danger') + ' btn-sm fw-semibold" id="revPayConfirmBtn">' +
+          (isApprove ? '<i class="bi bi-check-lg me-1"></i>Confirmar Aprobación' : '<i class="bi bi-x-lg me-1"></i>Rechazar Comprobante') +
+        '</button>'
+      );
+
+      const btn = document.getElementById('revPayConfirmBtn');
+      btn.onclick = async function () {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Procesando...';
+        try {
+          const montoEl = document.getElementById('revPayMonto');
+          const modoEl = document.getElementById('revPayModo');
+          const r = await window.BotApi.post('org_isp_payment_review', {
+            org_id: orgId,
+            row_index: pg.row_index,
+            decision: decision,
+            monto_aprobado: montoEl ? Number(montoEl.value || pg.monto) : pg.monto,
+            modo_aplicacion: modoEl ? modoEl.value : 'SALDAR',
+            nota_revision: (document.getElementById('revPayNota').value || '').trim(),
+            notificar_cliente_auto: document.getElementById('revPayWa').checked
+          }, { useTenantShard: true });
+          window.BotApp.closeModal();
+          window.BotApp.toast(r.message);
+          await loadData({
+            expectSync: Boolean(r.auto_notified || r.client_updated),
+            syncLabel: 'Actualizando saldo y enviando recibo por WhatsApp...'
+          });
+        } catch (e) {
+          btn.disabled = false;
+          btn.textContent = isApprove ? 'Confirmar Aprobación' : 'Rechazar Comprobante';
+          window.BotApp.toast('Error: ' + e.message);
+        }
+      };
+    }
+
+    function openImportCsvModal() {
+      const existingClients = (state.data && state.data.clientes) || [];
+      const existingCont = {};
+      const existingCed = {};
+      existingClients.forEach(function (c) {
+        if (c.contrato) existingCont[String(c.contrato).toUpperCase()] = true;
+        if (c.cedula_id) existingCed[String(c.cedula_id).toUpperCase().replace(/[^A-Z0-9]/g, '')] = true;
+      });
+
+      let parsedRows = [];
+
+      window.BotApp.openModal(
+        'Importar Abonados desde CSV (Wisphub / MikroWisp / Excel)',
+        '<div class="small text-secondary mb-2">Sube un archivo <strong>.csv</strong> (separado por comas o punto y coma). Si un <code>contrato</code> o <code>cedula_id</code> ya existe, se actualizará su saldo, plan, sector y ONT sin duplicarlo.</div>' +
+        '<div class="d-flex flex-wrap gap-2 mb-3">' +
+          '<input type="file" id="csvCliFile" accept=".csv,text/csv" class="form-control form-control-sm" style="flex:1;min-width:200px;" />' +
+          '<button type="button" id="csvBtnDlTpl" class="btn btn-outline-success btn-sm text-nowrap"><i class="bi bi-download me-1"></i>Plantilla CSV</button>' +
+        '</div>' +
+        '<div id="csvPreviewBox" class="small text-secondary py-2">Selecciona un archivo CSV para previsualizar los registros...</div>' +
+        '<div class="form-check small mt-2"><input class="form-check-input" type="checkbox" id="csvSyncOnts" checked /><label class="form-check-label fw-semibold" for="csvSyncOnts">Sincronizar series ONT del archivo en <code>Inventario_ONTs</code></label></div>',
+        '<button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>' +
+        '<button type="button" class="btn bn-btn-primary btn-sm fw-semibold" id="csvBtnRun" disabled><i class="bi bi-upload me-1"></i>Importar Abonados</button>'
+      );
+
+      document.getElementById('csvBtnDlTpl').onclick = function () { downloadClientsCsvTemplate(orgSlug); };
+
+      const fileInp = document.getElementById('csvCliFile');
+      const runBtn = document.getElementById('csvBtnRun');
+      const prevBox = document.getElementById('csvPreviewBox');
+
+      fileInp.onchange = function () {
+        const f = fileInp.files && fileInp.files[0];
+        if (!f) return;
+        const reader = new FileReader();
+        reader.onload = function (ev) {
+          parsedRows = mapCsvRowsToClients(ev.target.result || '');
+          if (!parsedRows.length) {
+            runBtn.disabled = true;
+            prevBox.innerHTML = '<div class="alert alert-warning py-2 mb-0">No se reconocieron columnas válidas (<code>nombre</code> o <code>contrato</code>). Descarga la Plantilla CSV de ejemplo.</div>';
+            return;
+          }
+          let nNew = 0, nUpd = 0, nOnt = 0;
+          parsedRows.forEach(function (r) {
+            const k1 = String(r.contrato || '').toUpperCase();
+            const k2 = String(r.cedula_id || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+            if ((k1 && existingCont[k1]) || (k2 && existingCed[k2])) nUpd++;
+            else nNew++;
+            if (r.ont_serie) nOnt++;
+          });
+          const sampleHtml = parsedRows.slice(0, 6).map(function (r) {
+            return '<tr><td class="font-monospace">' + esc(r.contrato || '(auto)') + '</td><td>' + esc(r.nombre) + '</td><td>' + esc(r.whatsapp || '-') + '</td><td>' + esc(r.saldo_pendiente || '0') + '</td><td>' + esc(r.sector_nodo || '-') + '</td><td class="font-monospace">' + esc(r.ont_serie || '-') + '</td></tr>';
+          }).join('');
+          prevBox.innerHTML =
+            '<div class="d-flex flex-wrap gap-2 mb-2">' +
+              '<span class="badge text-bg-dark">' + parsedRows.length + ' filas detectadas</span>' +
+              '<span class="badge text-bg-success">' + nNew + ' nuevos</span>' +
+              '<span class="badge text-bg-primary">' + nUpd + ' a actualizar</span>' +
+              '<span class="badge text-bg-info">' + nOnt + ' con ONT</span>' +
+            '</div>' +
+            '<div class="table-responsive" style="max-height:210px;"><table class="table table-sm table-bordered mb-0" style="font-size:11px;">' +
+              '<thead class="table-light"><tr><th>Contrato</th><th>Nombre</th><th>WhatsApp</th><th>Saldo</th><th>Sector/NAP</th><th>ONT</th></tr></thead>' +
+              '<tbody>' + sampleHtml + '</tbody>' +
+            '</table></div>' +
+            (parsedRows.length > 6 ? '<div class="text-secondary mt-1" style="font-size:11px;">Mostrando 6 de ' + parsedRows.length + ' registros (límite 500 por lote).</div>' : '');
+          runBtn.disabled = false;
+          runBtn.innerHTML = '<i class="bi bi-upload me-1"></i>Importar ' + Math.min(parsedRows.length, 500) + ' Abonados';
+        };
+        reader.readAsText(f, 'UTF-8');
+      };
+
+      runBtn.onclick = async function () {
+        if (!parsedRows.length) return;
+        runBtn.disabled = true;
+        runBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Importando...';
+        try {
+          const r = await window.BotApi.post('org_isp_clients_import', {
+            org_id: orgId,
+            rows: parsedRows.slice(0, 500),
+            sync_onts: document.getElementById('csvSyncOnts').checked
+          }, { useTenantShard: true });
+          window.BotApp.closeModal();
+          window.BotApp.toast(r.message);
+          await loadData({ expectSync: true, syncLabel: 'Sincronizando abonados importados con el bot...' });
+        } catch (e) {
+          runBtn.disabled = false;
+          runBtn.textContent = 'Importar Abonados';
+          window.BotApp.toast('Error: ' + e.message);
+        }
+      };
+    }
+
     function draw() {
       const d = state.data || {
         moneda: 'USD',
@@ -902,6 +1283,9 @@
         movimientos: [],
         kardex_tecnicos: [],
         onts: [],
+        pagos: [],
+        notificaciones: [],
+        sectores: [],
         materiales_por_tecnico: [],
       };
       const st = d.stats || {};
@@ -942,9 +1326,11 @@
         '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">' +
           '<div class="d-flex gap-2 flex-wrap">' +
             '<button type="button" data-isp-sub="tickets" class="btn btn-sm fw-semibold ' + (state.subtab === 'tickets' ? 'btn-success' : 'btn-outline-secondary') + '"><i class="bi bi-wrench-adjustable me-1"></i>Tickets (' + (d.tickets || []).length + ')</button>' +
-            '<button type="button" data-isp-sub="clientes" class="btn btn-sm fw-semibold ' + (state.subtab === 'clientes' ? 'btn-success' : 'btn-outline-secondary') + '"><i class="bi bi-wallet2 me-1"></i>Clientes y ONT (' + (d.clientes || []).length + ')</button>' +
-            '<button type="button" data-isp-sub="onts" class="btn btn-sm fw-semibold ' + (state.subtab === 'onts' ? 'btn-success' : 'btn-outline-secondary') + '"><i class="bi bi-upc-scan me-1"></i>Inventario ONTs (' + (d.onts || []).length + ')</button>' +
-            '<button type="button" data-isp-sub="materiales" class="btn btn-sm fw-semibold ' + (state.subtab === 'materiales' ? 'btn-success' : 'btn-outline-secondary') + '"><i class="bi bi-box-seam me-1"></i>Bodega y Materiales' + (st.materiales_stock_bajo > 0 ? ' <span class="badge text-bg-danger ms-1">' + st.materiales_stock_bajo + '</span>' : '') + '</button>' +
+            '<button type="button" data-isp-sub="clientes" class="btn btn-sm fw-semibold ' + (state.subtab === 'clientes' ? 'btn-success' : 'btn-outline-secondary') + '"><i class="bi bi-people me-1"></i>Clientes y ONT (' + (d.clientes || []).length + ')</button>' +
+            '<button type="button" data-isp-sub="pagos" class="btn btn-sm fw-semibold ' + (state.subtab === 'pagos' ? 'btn-success' : 'btn-outline-secondary') + '"><i class="bi bi-receipt-cutoff me-1"></i>Cobranza' + (st.pagos_pendientes > 0 ? ' <span class="badge text-bg-warning ms-1">' + st.pagos_pendientes + '</span>' : ' (' + (d.pagos || []).length + ')') + '</button>' +
+            '<button type="button" data-isp-sub="avisos" class="btn btn-sm fw-semibold ' + (state.subtab === 'avisos' ? 'btn-success' : 'btn-outline-secondary') + '"><i class="bi bi-broadcast me-1"></i>Avisos NAP' + (st.notificaciones_pendientes > 0 ? ' <span class="badge text-bg-warning ms-1">' + st.notificaciones_pendientes + '</span>' : '') + '</button>' +
+            '<button type="button" data-isp-sub="onts" class="btn btn-sm fw-semibold ' + (state.subtab === 'onts' ? 'btn-success' : 'btn-outline-secondary') + '"><i class="bi bi-upc-scan me-1"></i>ONTs (' + (d.onts || []).length + ')</button>' +
+            '<button type="button" data-isp-sub="materiales" class="btn btn-sm fw-semibold ' + (state.subtab === 'materiales' ? 'btn-success' : 'btn-outline-secondary') + '"><i class="bi bi-box-seam me-1"></i>Bodega' + (st.materiales_stock_bajo > 0 ? ' <span class="badge text-bg-danger ms-1">' + st.materiales_stock_bajo + '</span>' : '') + '</button>' +
             '<button type="button" data-isp-sub="tecnicos" class="btn btn-sm fw-semibold ' + (state.subtab === 'tecnicos' ? 'btn-success' : 'btn-outline-secondary') + '"><i class="bi bi-person-gear me-1"></i>Técnicos (' + (d.tecnicos || []).length + ')</button>' +
           '</div>' +
           '<div class="d-flex gap-2">' +
@@ -956,6 +1342,8 @@
       const bodyHtml =
         state.subtab === 'tickets' ? renderTickets(d.tickets || [])
         : state.subtab === 'clientes' ? renderClientes(d.clientes || [], d.moneda)
+        : state.subtab === 'pagos' ? renderPagos(d)
+        : state.subtab === 'avisos' ? renderAvisos(d)
         : state.subtab === 'onts' ? renderOnts(d.onts || [], d.tecnicos || [], d.clientes || [])
         : state.subtab === 'materiales' ? renderMateriales(d)
         : renderTecnicos(d.tecnicos || [], d.onts || []);
@@ -1115,6 +1503,8 @@
               '<option value="MORA"' + (state.clientStatus === 'MORA' ? ' selected' : '') + '>Con saldo / Mora</option>' +
               '<option value="SUSPENDIDO"' + (state.clientStatus === 'SUSPENDIDO' ? ' selected' : '') + '>Suspendidos</option>' +
             '</select>' +
+            '<button id="ispCliBtnImport" type="button" class="btn btn-outline-primary btn-sm fw-semibold text-nowrap"><i class="bi bi-file-earmark-spreadsheet me-1"></i>Importar CSV</button>' +
+            '<button id="ispCliBtnExport" type="button" class="btn btn-outline-secondary btn-sm text-nowrap"><i class="bi bi-download me-1"></i>CSV</button>' +
           '</div>' +
           (!filtered.length
             ? '<div class="py-4 text-center text-secondary small">No hay abonados registrados. Usa el formulario superior o pulsa "Cargar Datos Demo".</div>'
@@ -1124,6 +1514,233 @@
         '</div>';
 
       return formHtml + tableHtml;
+    }
+
+
+    function renderPagos(d) {
+      const list = d.pagos || [];
+      const clients = d.clientes || [];
+      const moneda = d.moneda || 'USD';
+
+      const cliOpts = '<option value="">— Seleccionar abonado —</option>' +
+        clients.map(function (c) {
+          return '<option value="' + esc(c.contrato) + '" data-saldo="' + esc(c.saldo_pendiente || c.mensualidad || 0) + '">' +
+            esc(c.contrato + ' — ' + c.nombre + (c.saldo_pendiente > 0 ? (' (Saldo: ' + fmtMoney(c.saldo_pendiente, moneda) + ')') : '')) +
+          '</option>';
+        }).join('');
+
+      const manualForm =
+        '<div class="bn-card p-3 mb-3">' +
+          '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">' +
+            '<div class="fw-bold small"><i class="bi bi-cash-coin text-success me-1"></i>Registrar Pago Manual (Oficina / Transferencia)</div>' +
+            '<span class="badge text-bg-light border small">Clientes por WhatsApp usan: /pagar (0 tokens IA)</span>' +
+          '</div>' +
+          '<div class="row g-2 small">' +
+            '<div class="col-md-4"><label class="form-label fw-semibold mb-1">Abonado *</label><select id="payCliSel" class="form-select form-select-sm">' + cliOpts + '</select></div>' +
+            '<div class="col-md-2"><label class="form-label fw-semibold mb-1">Monto *</label><input id="payMonto" type="number" step="0.01" min="0.01" class="form-control form-control-sm" placeholder="23.90" /></div>' +
+            '<div class="col-md-3"><label class="form-label fw-semibold mb-1">Banco / Referencia</label><input id="payRef" class="form-control form-control-sm" placeholder="Ej: Pichincha #884512" /></div>' +
+            '<div class="col-md-3"><label class="form-label fw-semibold mb-1">Comprobante (opcional)</label><input id="payFile" type="file" accept="image/*" class="form-control form-control-sm" /></div>' +
+            '<div class="col-12 d-flex flex-wrap justify-content-between align-items-center gap-2 mt-1">' +
+              '<div class="d-flex flex-wrap gap-3">' +
+                '<div class="form-check"><input class="form-check-input" type="checkbox" id="payApproveNow" checked /><label class="form-check-label fw-semibold" for="payApproveNow">Aprobar y aplicar al saldo inmediatamente</label></div>' +
+                '<div class="form-check"><input class="form-check-input" type="checkbox" id="paySendWa" checked /><label class="form-check-label fw-semibold text-success" for="paySendWa">Enviar recibo por WhatsApp</label></div>' +
+              '</div>' +
+              '<button id="payBtnCreate" type="button" class="btn bn-btn-primary btn-sm fw-semibold">+ Registrar Pago</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+
+      const q = state.paySearch.trim().toLowerCase();
+      const filtered = list.filter(function (p) {
+        if (state.payStatus !== 'TODOS' && p.estado !== state.payStatus) return false;
+        if (q) {
+          const hay = (p.pago_id + ' ' + p.contrato + ' ' + p.nombre + ' ' + p.whatsapp + ' ' + p.referencia).toLowerCase();
+          if (hay.indexOf(q) === -1) return false;
+        }
+        return true;
+      });
+
+      const rows = filtered.map(function (p) {
+        const isPend = p.estado === 'Pendiente';
+        const dupHtml = Array.isArray(p.duplicate_ref_ids) && p.duplicate_ref_ids.length
+          ? '<div class="mt-1"><span class="badge text-bg-danger" title="Referencia repetida en: ' + esc(p.duplicate_ref_ids.join(', ')) + '"><i class="bi bi-exclamation-triangle-fill me-1"></i>Ref. repetida</span></div>'
+          : '';
+        return '<tr>' +
+          '<td class="small text-nowrap"><div class="fw-bold font-monospace text-dark">' + esc(p.pago_id) + '</div><div class="text-secondary" style="font-size:11px;">' + esc(p.fecha) + '</div></td>' +
+          '<td class="small"><div class="fw-semibold text-dark">' + esc(p.nombre) + '</div><div class="text-secondary font-monospace" style="font-size:11px;">' + esc(p.contrato || 'Sin contrato') + ' · ' + esc(p.whatsapp || '-') + '</div></td>' +
+          '<td class="small fw-bold text-success text-nowrap">' + esc(fmtMoney(p.monto, moneda)) + '</td>' +
+          '<td class="small"><div>' + esc(p.referencia || 'Sin referencia') + '</div>' + dupHtml + (p.has_proof ? '<button type="button" data-pay-proof="' + p.row_index + '" class="btn btn-link btn-sm p-0 text-decoration-none fw-semibold"><i class="bi bi-image me-1"></i>Ver comprobante</button>' : '<span class="text-secondary" style="font-size:11px;">Sin foto adjunta</span>') + '</td>' +
+          '<td class="small">' + paymentBadge(p.estado) + (p.nota_revision ? '<div class="text-secondary mt-1" style="font-size:11px;">' + esc(p.nota_revision) + '</div>' : '') + '</td>' +
+          '<td class="text-end text-nowrap"><div class="d-inline-flex gap-1">' +
+            (isPend
+              ? '<button type="button" data-pay-act="Aprobado" data-pay-row="' + p.row_index + '" class="btn btn-success btn-sm py-0 px-2 fw-semibold"><i class="bi bi-check-lg me-1"></i>Aprobar</button>' +
+                '<button type="button" data-pay-act="Rechazado" data-pay-row="' + p.row_index + '" class="btn btn-outline-danger btn-sm py-0 px-2" title="Rechazar"><i class="bi bi-x-lg"></i></button>'
+              : (p.whatsapp ? '<a href="' + buildWaLink(p.whatsapp, 'Hola ' + p.nombre + ', tu pago ' + p.pago_id + ' (' + fmtMoney(p.monto, moneda) + ') figura en estado: ' + p.estado + '.') + '" target="_blank" class="btn btn-outline-success btn-sm py-0 px-2"><i class="bi bi-whatsapp"></i></a>' : '<span class="text-secondary small">—</span>')) +
+          '</div></td>' +
+        '</tr>';
+      }).join('');
+
+      const tableCard =
+        '<div class="bn-card p-3">' +
+          '<div class="d-flex flex-wrap gap-2 align-items-center justify-content-between mb-3">' +
+            '<input id="ispPaySearch" type="text" class="form-control form-control-sm" value="' + esc(state.paySearch) + '" placeholder="Buscar pago, contrato, cliente o referencia..." style="flex:1;min-width:220px;" />' +
+            '<select id="ispPayStatus" class="form-select form-select-sm w-auto">' +
+              '<option value="TODOS"' + (state.payStatus === 'TODOS' ? ' selected' : '') + '>Todos (' + list.length + ')</option>' +
+              '<option value="Pendiente"' + (state.payStatus === 'Pendiente' ? ' selected' : '') + '>Pendientes</option>' +
+              '<option value="Aprobado"' + (state.payStatus === 'Aprobado' ? ' selected' : '') + '>Aprobados</option>' +
+              '<option value="Rechazado"' + (state.payStatus === 'Rechazado' ? ' selected' : '') + '>Rechazados</option>' +
+            '</select>' +
+            '<button id="ispPayCsv" type="button" class="btn btn-outline-secondary btn-sm"><i class="bi bi-download me-1"></i>CSV</button>' +
+          '</div>' +
+          (!filtered.length
+            ? '<div class="py-4 text-center text-secondary small">Aún no hay comprobantes registrados. Los abonados pueden enviar su comprobante por WhatsApp escribiendo <strong>/pagar</strong>.</div>'
+            : '<div class="table-responsive"><table class="table table-hover align-middle mb-0">' +
+                '<thead class="small text-secondary"><tr><th>Pago / Fecha</th><th>Abonado</th><th>Monto</th><th>Referencia / Foto</th><th>Estado</th><th class="text-end">Acciones</th></tr></thead>' +
+                '<tbody>' + rows + '</tbody></table></div>') +
+        '</div>';
+
+      return manualForm + tableCard;
+    }
+
+    function getFilteredNoticeRecipients(clients) {
+      const q = state.noticeSearch.trim().toLowerCase();
+      return (clients || []).filter(function (c) {
+        if (state.noticeSector !== 'TODOS' && String(c.sector_nodo || '').trim() !== state.noticeSector) return false;
+        const low = String(c.estado_servicio || '').toLowerCase();
+        if (state.noticeEstado === 'MORA' && !(low.indexOf('mora') !== -1 || c.saldo_pendiente > 0)) return false;
+        if (state.noticeEstado === 'SUSPENDIDO' && low.indexOf('suspend') === -1 && low.indexOf('cort') === -1) return false;
+        if (state.noticeEstado === 'SALDO' && !(Number(c.saldo_pendiente || 0) > 0)) return false;
+        if (state.noticeEstado === 'ACTIVO' && (low.indexOf('suspend') !== -1 || low.indexOf('cort') !== -1 || low.indexOf('mora') !== -1 || c.saldo_pendiente > 0)) return false;
+        if (q) {
+          const hay = (c.contrato + ' ' + c.nombre + ' ' + c.whatsapp + ' ' + c.sector_nodo + ' ' + c.dia_corte).toLowerCase();
+          if (hay.indexOf(q) === -1) return false;
+        }
+        return true;
+      });
+    }
+
+    function renderAvisos(d) {
+      const clients = d.clientes || [];
+      const sectores = d.sectores || [];
+      const notifs = d.notificaciones || [];
+      const moneda = d.moneda || 'USD';
+      const orgName = (orgData && orgData.organization && orgData.organization.nombre) || 'GONET Fibra Óptica';
+
+      const filtered = getFilteredNoticeRecipients(clients);
+      const selectedValid = filtered.filter(function (c) {
+        return cleanDigits(c.whatsapp).length >= 9 && !state.noticeExcluded[c.contrato || c.row_index];
+      });
+
+      const sampleCli = selectedValid[0] || filtered[0] || {
+        nombre: 'Juan Pérez', contrato: 'GN-1001', saldo_pendiente: 23.90,
+        plan: 'Plan GoPlus 850 Mbps', sector_nodo: 'Barrio Norte / NAP-04', dia_corte: 'Día 05 de cada mes'
+      };
+      const previewMsg = String(state.noticeText || '')
+        .replace(/\{nombre\}/gi, sampleCli.nombre || 'Cliente')
+        .replace(/\{contrato\}/gi, sampleCli.contrato || '')
+        .replace(/\{saldo\}/gi, fmtMoney(sampleCli.saldo_pendiente || 0, moneda))
+        .replace(/\{plan\}/gi, sampleCli.plan || '')
+        .replace(/\{sector\}/gi, sampleCli.sector_nodo || '')
+        .replace(/\{dia_corte\}/gi, sampleCli.dia_corte || '')
+        .replace(/\{empresa\}/gi, orgName);
+
+      const sectorOpts = '<option value="TODOS">Todos los sectores / Nodos NAP (' + sectores.length + ')</option>' +
+        sectores.map(function (s) {
+          return '<option value="' + esc(s) + '"' + (state.noticeSector === s ? ' selected' : '') + '>' + esc(s) + '</option>';
+        }).join('');
+
+      const composerCard =
+        '<div class="bn-card p-3 mb-3">' +
+          '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">' +
+            '<div><div class="fw-bold small"><i class="bi bi-broadcast text-warning me-1"></i>Avisos Masivos por Nodo NAP y Recordatorios de Corte</div><div class="small text-secondary">Filtra abonados afectados, elige una plantilla y la Raspberry Pi despachará los mensajes por WhatsApp de forma segura (~2 seg/mensaje).</div></div>' +
+          '</div>' +
+          '<div class="row g-2 small mb-3">' +
+            '<div class="col-md-4"><label class="form-label fw-semibold mb-1">Sector / Caja NAP</label><select id="avSector" class="form-select form-select-sm">' + sectorOpts + '</select></div>' +
+            '<div class="col-md-3"><label class="form-label fw-semibold mb-1">Estado / Cartera</label><select id="avEstado" class="form-select form-select-sm">' +
+              '<option value="TODOS"' + (state.noticeEstado === 'TODOS' ? ' selected' : '') + '>Todos los estados</option>' +
+              '<option value="SALDO"' + (state.noticeEstado === 'SALDO' ? ' selected' : '') + '>Con saldo pendiente (&gt; $0)</option>' +
+              '<option value="MORA"' + (state.noticeEstado === 'MORA' ? ' selected' : '') + '>En mora</option>' +
+              '<option value="SUSPENDIDO"' + (state.noticeEstado === 'SUSPENDIDO' ? ' selected' : '') + '>Suspendidos</option>' +
+              '<option value="ACTIVO"' + (state.noticeEstado === 'ACTIVO' ? ' selected' : '') + '>Al día (Activos)</option>' +
+            '</select></div>' +
+            '<div class="col-md-5"><label class="form-label fw-semibold mb-1">Buscar cliente / día de corte</label><input id="avSearch" class="form-control form-control-sm" value="' + esc(state.noticeSearch) + '" placeholder="Ej: Día 05, NAP-04, nombre..." /></div>' +
+          '</div>' +
+
+          '<div class="d-flex flex-wrap gap-1 mb-2">' +
+            '<span class="small text-secondary fw-semibold me-1 align-self-center">Plantillas rápidas:</span>' +
+            '<button type="button" class="btn btn-outline-warning btn-sm py-0 px-2" data-av-tpl="nap">🔧 Falla / Mant. NAP</button>' +
+            '<button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" data-av-tpl="corte">💳 Recordatorio Corte</button>' +
+            '<button type="button" class="btn btn-outline-success btn-sm py-0 px-2" data-av-tpl="ok">✅ Servicio Restablecido</button>' +
+            '<button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" data-av-tpl="general">📢 Comunicado</button>' +
+          '</div>' +
+
+          '<div class="row g-3 small">' +
+            '<div class="col-lg-7">' +
+              '<div class="row g-2 mb-2">' +
+                '<div class="col-md-5"><label class="form-label fw-semibold mb-1">Etiqueta / Referencia</label><input id="avRef" class="form-control form-control-sm" value="' + esc(state.noticeRef) + '" /></div>' +
+                '<div class="col-md-7 d-flex flex-wrap align-items-end gap-1">' +
+                  ['{nombre}', '{contrato}', '{saldo}', '{sector}', '{dia_corte}', '{plan}'].map(function (v) {
+                    return '<button type="button" class="btn btn-light border btn-sm py-0 px-1 font-monospace" style="font-size:11px;" data-av-var="' + v + '">' + v + '</button>';
+                  }).join('') +
+                '</div>' +
+              '</div>' +
+              '<textarea id="avText" rows="5" class="form-control form-control-sm">' + esc(state.noticeText) + '</textarea>' +
+            '</div>' +
+            '<div class="col-lg-5">' +
+              '<label class="form-label fw-semibold mb-1">Vista previa WhatsApp (' + esc(sampleCli.nombre) + ')</label>' +
+              '<div class="p-3 rounded-3 border" style="background:#dcf8c6;white-space:pre-wrap;min-height:132px;font-size:12px;color:#111827;" id="avPreview">' + esc(previewMsg) + '</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+
+      const recipRows = filtered.map(function (c) {
+        const key = c.contrato || String(c.row_index);
+        const hasWa = cleanDigits(c.whatsapp).length >= 9;
+        const checked = hasWa && !state.noticeExcluded[key];
+        return '<tr class="' + (hasWa ? '' : 'table-light text-secondary') + '">' +
+          '<td><input type="checkbox" class="form-check-input av-chk" data-av-key="' + esc(key) + '"' + (checked ? ' checked' : '') + (hasWa ? '' : ' disabled') + ' /></td>' +
+          '<td class="small fw-semibold">' + esc(c.nombre) + ' <span class="text-secondary font-monospace" style="font-size:11px;">(' + esc(c.contrato) + ')</span></td>' +
+          '<td class="small font-monospace">' + (hasWa ? esc(c.whatsapp) : '<span class="text-danger">Sin WhatsApp</span>') + '</td>' +
+          '<td class="small">' + esc(c.sector_nodo || '-') + '</td>' +
+          '<td class="small">' + clientBadge(c.estado_servicio) + ' <span class="ms-1 fw-semibold">' + esc(fmtMoney(c.saldo_pendiente, moneda)) + '</span></td>' +
+        '</tr>';
+      }).join('');
+
+      const recipCard =
+        '<div class="bn-card p-3 mb-3">' +
+          '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">' +
+            '<div class="fw-bold small">Destinatarios seleccionados: <span class="text-success">' + selectedValid.length + '</span> de ' + filtered.length + ' filtrados</div>' +
+            '<div class="d-flex gap-2">' +
+              '<button id="avBtnAll" type="button" class="btn btn-outline-secondary btn-sm py-0 px-2">Marcar todos</button>' +
+              '<button id="avBtnNone" type="button" class="btn btn-outline-secondary btn-sm py-0 px-2">Desmarcar</button>' +
+              '<button id="avBtnSend" type="button" class="btn btn-warning btn-sm fw-semibold"' + (selectedValid.length === 0 ? ' disabled' : '') + '><i class="bi bi-send-fill me-1"></i>Enviar Aviso Masivo (' + selectedValid.length + ')</button>' +
+            '</div>' +
+          '</div>' +
+          (!filtered.length
+            ? '<div class="py-3 text-center text-secondary small">No hay abonados que coincidan con este filtro.</div>'
+            : '<div class="table-responsive" style="max-height:260px;"><table class="table table-sm table-hover align-middle mb-0">' +
+                '<thead class="small text-secondary"><tr><th style="width:30px;"></th><th>Abonado</th><th>WhatsApp</th><th>Sector / Nodo NAP</th><th>Estado / Saldo</th></tr></thead>' +
+                '<tbody>' + recipRows + '</tbody></table></div>') +
+        '</div>';
+
+      const notifRows = notifs.slice(0, 25).map(function (n) {
+        return '<tr>' +
+          '<td class="small text-secondary text-nowrap" style="font-size:11px;">' + esc(n.fecha_creacion) + '</td>' +
+          '<td class="small font-monospace">' + esc(n.telefono) + '</td>' +
+          '<td class="small"><span class="badge text-bg-light border">' + esc(n.tipo) + '</span> <span class="text-secondary">' + esc(n.referencia) + '</span></td>' +
+          '<td class="small">' + notifBadge(n.estado) + (n.fecha_envio ? ' <span class="text-secondary" style="font-size:11px;">' + esc(n.fecha_envio) + '</span>' : '') + (n.detalle_error ? '<div class="text-danger" style="font-size:11px;">' + esc(n.detalle_error) + '</div>' : '') + '</td>' +
+        '</tr>';
+      }).join('');
+
+      const outboxCard =
+        '<div class="bn-card p-3">' +
+          '<div class="fw-bold small mb-2"><i class="bi bi-whatsapp text-success me-1"></i>Monitor de Envíos Automáticos (Cola WhatsApp)</div>' +
+          (!notifs.length
+            ? '<div class="py-3 text-center text-secondary small">Aún no se han enviado avisos automáticos.</div>'
+            : '<div class="table-responsive"><table class="table table-sm align-middle mb-0"><thead class="small text-secondary"><tr><th>Fecha</th><th>Destino</th><th>Tipo / Referencia</th><th>Estado</th></tr></thead><tbody>' + notifRows + '</tbody></table></div>') +
+        '</div>';
+
+      return composerCard + recipCard + outboxCard;
     }
 
     function renderOnts(onts, tecnicos, clientes) {
@@ -1585,6 +2202,246 @@
           };
         };
       });
+
+
+      // --- Importar / Exportar CSV de Abonados ---
+      const btnCliImp = $el.querySelector('#ispCliBtnImport');
+      if (btnCliImp) btnCliImp.onclick = openImportCsvModal;
+      const btnCliExp = $el.querySelector('#ispCliBtnExport');
+      if (btnCliExp) btnCliExp.onclick = function () { exportCsv(orgSlug + '_clientes_isp.csv', (state.data && state.data.clientes) || []); };
+
+      // --- Cobranza y Comprobantes ---
+      const payCliSel = $el.querySelector('#payCliSel');
+      if (payCliSel) {
+        payCliSel.onchange = function () {
+          const opt = payCliSel.options[payCliSel.selectedIndex];
+          const s = opt ? opt.getAttribute('data-saldo') : '';
+          const mInp = $el.querySelector('#payMonto');
+          if (mInp && s && Number(s) > 0) mInp.value = Number(s).toFixed(2);
+        };
+      }
+      const btnPayCreate = $el.querySelector('#payBtnCreate');
+      if (btnPayCreate) {
+        btnPayCreate.onclick = async function () {
+          const contrato = ($el.querySelector('#payCliSel').value || '').trim();
+          const monto = Number($el.querySelector('#payMonto').value || 0);
+          const ref = ($el.querySelector('#payRef').value || '').trim();
+          if (!contrato) { window.BotApp.toast('Selecciona un abonado.'); return; }
+          if (monto <= 0) { window.BotApp.toast('Ingresa un monto mayor a 0.'); return; }
+          btnPayCreate.disabled = true;
+          btnPayCreate.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Guardando...';
+          try {
+            let compMime = '', compB64 = '';
+            const fInp = $el.querySelector('#payFile');
+            if (fInp && fInp.files && fInp.files[0]) {
+              const comp = await compressReceiptImageToBase64(fInp.files[0]);
+              compMime = comp.mime;
+              compB64 = comp.base64;
+            }
+            const r = await window.BotApi.post('org_isp_payment_create', {
+              org_id: orgId,
+              contrato: contrato,
+              monto: monto,
+              referencia: ref,
+              comprobante_mime: compMime,
+              comprobante_b64: compB64,
+              aprobar_ahora: $el.querySelector('#payApproveNow').checked,
+              notificar_whatsapp: $el.querySelector('#paySendWa').checked
+            }, { useTenantShard: true });
+            window.BotApp.toast(r.message);
+            await loadData({
+              expectSync: Boolean(r.auto_notified || r.client_updated),
+              syncLabel: 'Actualizando saldo y enviando recibo por WhatsApp...'
+            });
+          } catch (e) {
+            btnPayCreate.disabled = false;
+            btnPayCreate.textContent = '+ Registrar Pago';
+            window.BotApp.toast('Error: ' + e.message);
+          }
+        };
+      }
+
+      const paySearch = $el.querySelector('#ispPaySearch');
+      if (paySearch) {
+        paySearch.oninput = function () {
+          state.paySearch = paySearch.value;
+          draw();
+          const f = $el.querySelector('#ispPaySearch');
+          if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
+        };
+      }
+      const paySt = $el.querySelector('#ispPayStatus');
+      if (paySt) paySt.onchange = function () { state.payStatus = paySt.value; draw(); };
+      const payCsv = $el.querySelector('#ispPayCsv');
+      if (payCsv) payCsv.onclick = function () { exportCsv(orgSlug + '_pagos_isp.csv', (state.data && state.data.pagos) || []); };
+
+      $el.querySelectorAll('[data-pay-proof]').forEach(function (b) {
+        b.onclick = function () {
+          const idx = Number(b.getAttribute('data-pay-proof'));
+          const pg = ((state.data && state.data.pagos) || []).find(function (x) { return x.row_index === idx; });
+          if (pg) openPaymentProofModal(pg);
+        };
+      });
+      $el.querySelectorAll('[data-pay-act]').forEach(function (b) {
+        b.onclick = function () {
+          const dec = b.getAttribute('data-pay-act');
+          const idx = Number(b.getAttribute('data-pay-row'));
+          const pg = ((state.data && state.data.pagos) || []).find(function (x) { return x.row_index === idx; });
+          if (pg) openReviewPaymentModal(pg, dec);
+        };
+      });
+
+      // --- Avisos Masivos NAP y Corte ---
+      const avSec = $el.querySelector('#avSector');
+      if (avSec) avSec.onchange = function () { state.noticeSector = avSec.value; draw(); };
+      const avEst = $el.querySelector('#avEstado');
+      if (avEst) avEst.onchange = function () { state.noticeEstado = avEst.value; draw(); };
+      const avSearch = $el.querySelector('#avSearch');
+      if (avSearch) {
+        avSearch.oninput = function () {
+          state.noticeSearch = avSearch.value;
+          draw();
+          const f = $el.querySelector('#avSearch');
+          if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
+        };
+      }
+      const avRef = $el.querySelector('#avRef');
+      if (avRef) avRef.oninput = function () { state.noticeRef = avRef.value; };
+      const avText = $el.querySelector('#avText');
+      if (avText) {
+        avText.oninput = function () {
+          state.noticeText = avText.value;
+          const prevEl = $el.querySelector('#avPreview');
+          if (prevEl) {
+            const clients = (state.data && state.data.clientes) || [];
+            const filtered = getFilteredNoticeRecipients(clients);
+            const sample = filtered[0] || { nombre: 'Juan Pérez', contrato: 'GN-1001', saldo_pendiente: 23.90, plan: 'Plan GoPlus 850 Mbps', sector_nodo: 'Barrio Norte / NAP-04', dia_corte: 'Día 05' };
+            const mon = (state.data && state.data.moneda) || 'USD';
+            const orgName = (orgData && orgData.organization && orgData.organization.nombre) || 'GONET Fibra Óptica';
+            prevEl.textContent = String(state.noticeText || '')
+              .replace(/\{nombre\}/gi, sample.nombre || 'Cliente')
+              .replace(/\{contrato\}/gi, sample.contrato || '')
+              .replace(/\{saldo\}/gi, fmtMoney(sample.saldo_pendiente || 0, mon))
+              .replace(/\{plan\}/gi, sample.plan || '')
+              .replace(/\{sector\}/gi, sample.sector_nodo || '')
+              .replace(/\{dia_corte\}/gi, sample.dia_corte || '')
+              .replace(/\{empresa\}/gi, orgName);
+          }
+        };
+      }
+
+      $el.querySelectorAll('[data-av-tpl]').forEach(function (b) {
+        b.onclick = function () {
+          const k = b.getAttribute('data-av-tpl');
+          if (k === 'nap') {
+            state.noticeTipo = 'ISP_AVISO_NAP';
+            state.noticeRef = 'Mantenimiento ' + (state.noticeSector !== 'TODOS' ? state.noticeSector : 'Nodo NAP');
+            state.noticeText = '🔧 *Aviso Técnico — {empresa}*\n\nHola {nombre}, nuestro equipo técnico está realizando mantenimiento en el sector *{sector}*.\nEl servicio podría presentar una breve intermitencia y se restablecerá automáticamente.\n\nAgradecemos tu comprensión.';
+          } else if (k === 'corte') {
+            state.noticeTipo = 'ISP_RECORDATORIO_CORTE';
+            state.noticeRef = 'Recordatorio de Corte';
+            state.noticeEstado = 'SALDO';
+            state.noticeText = '💳 *Recordatorio de Pago — {empresa}*\n\nHola {nombre}, te recordamos que tu contrato *{contrato}* ({plan}) presenta un saldo pendiente de *{saldo}* (fecha de corte: {dia_corte}).\n\nSi ya realizaste tu transferencia, envía tu comprobante escribiendo */pagar* para evitar suspensión del servicio.';
+          } else if (k === 'ok') {
+            state.noticeTipo = 'ISP_SERVICIO_RESTABLECIDO';
+            state.noticeRef = 'Servicio Restablecido';
+            state.noticeText = '✅ *Servicio Restablecido — {empresa}*\n\nHola {nombre}, te informamos que el servicio de fibra óptica en el sector *{sector}* ya fue restablecido con normalidad.\n\nSi tu router sigue sin señal, reinícialo por 30 segundos o escribe */soporte*.';
+          } else {
+            state.noticeTipo = 'ISP_COMUNICADO';
+            state.noticeRef = 'Comunicado General';
+            state.noticeText = '📢 *Comunicado — {empresa}*\n\nHola {nombre}, te saludamos de {empresa}. ';
+          }
+          draw();
+        };
+      });
+
+      $el.querySelectorAll('[data-av-var]').forEach(function (b) {
+        b.onclick = function () {
+          const v = b.getAttribute('data-av-var');
+          const ta = $el.querySelector('#avText');
+          if (!ta) return;
+          const s = ta.selectionStart || ta.value.length;
+          const e = ta.selectionEnd || ta.value.length;
+          ta.value = ta.value.slice(0, s) + v + ta.value.slice(e);
+          state.noticeText = ta.value;
+          ta.focus();
+          ta.dispatchEvent(new Event('input'));
+        };
+      });
+
+      $el.querySelectorAll('.av-chk').forEach(function (chk) {
+        chk.onchange = function () {
+          const key = chk.getAttribute('data-av-key');
+          if (chk.checked) delete state.noticeExcluded[key];
+          else state.noticeExcluded[key] = true;
+          draw();
+        };
+      });
+      const avAll = $el.querySelector('#avBtnAll');
+      if (avAll) {
+        avAll.onclick = function () {
+          getFilteredNoticeRecipients((state.data && state.data.clientes) || []).forEach(function (c) {
+            delete state.noticeExcluded[c.contrato || String(c.row_index)];
+          });
+          draw();
+        };
+      }
+      const avNone = $el.querySelector('#avBtnNone');
+      if (avNone) {
+        avNone.onclick = function () {
+          getFilteredNoticeRecipients((state.data && state.data.clientes) || []).forEach(function (c) {
+            state.noticeExcluded[c.contrato || String(c.row_index)] = true;
+          });
+          draw();
+        };
+      }
+      const avSend = $el.querySelector('#avBtnSend');
+      if (avSend) {
+        avSend.onclick = function () {
+          const selected = getFilteredNoticeRecipients((state.data && state.data.clientes) || []).filter(function (c) {
+            return cleanDigits(c.whatsapp).length >= 9 && !state.noticeExcluded[c.contrato || String(c.row_index)];
+          });
+          if (!selected.length) return;
+          const estSec = Math.max(5, selected.length * 2);
+          window.BotApp.openModal(
+            'Confirmar Envío Masivo por WhatsApp',
+            '<div class="small">' +
+              '<p class="mb-2">Se encolarán <strong>' + selected.length + ' mensajes personalizados</strong> en la cola Outbox de WhatsApp.</p>' +
+              '<div class="bn-stat-box mb-2">' +
+                '<div><strong>Referencia:</strong> ' + esc(state.noticeRef || 'Aviso ISP') + '</div>' +
+                '<div><strong>Tiempo estimado de despacho dosificado:</strong> ~' + estSec + ' segundos</div>' +
+              '</div>' +
+              '<div class="text-secondary">La Raspberry Pi enviará cada mensaje con pausa anti-bloqueo (~2 seg) y actualizará el estado en el monitor.</div>' +
+            '</div>',
+            '<button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>' +
+            '<button type="button" class="btn btn-warning btn-sm fw-semibold" id="avConfirmSendBtn"><i class="bi bi-send-fill me-1"></i>Confirmar y Enviar (' + selected.length + ')</button>'
+          );
+          const cb = document.getElementById('avConfirmSendBtn');
+          cb.onclick = async function () {
+            cb.disabled = true;
+            cb.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Encolando...';
+            try {
+              const r = await window.BotApi.post('org_isp_mass_notice', {
+                org_id: orgId,
+                tipo: state.noticeTipo,
+                referencia: state.noticeRef,
+                mensaje_plantilla: state.noticeText,
+                recipients: selected
+              }, { useTenantShard: true });
+              window.BotApp.closeModal();
+              window.BotApp.toast(r.message);
+              await loadData({
+                expectSync: true,
+                syncLabel: 'Despachando ' + r.queued + ' avisos masivos por WhatsApp...'
+              });
+            } catch (e) {
+              cb.disabled = false;
+              cb.textContent = 'Confirmar y Enviar';
+              window.BotApp.toast('Error: ' + e.message);
+            }
+          };
+        };
+      }
 
       // --- Inventario ONTs ---
       const ontScan = $el.querySelector('#ontBtnScan');
