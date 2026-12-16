@@ -351,6 +351,8 @@
       : '';
 
     const isSalud = String(org.rubro || '').toLowerCase() === 'salud';
+    const isTelecom = String(org.rubro || '').toLowerCase() === 'telecom';
+    if (!isTelecom && adminTab === 'isp_ops') adminTab = 'resumen';
     if (isSalud && adminTab === 'mapa') adminTab = 'quirofanos';
     if (!isSalud && adminTab === 'quirofanos') adminTab = 'mapa';
 
@@ -362,6 +364,9 @@
         ? { id: 'quirofanos', label: 'Quirófanos y Médicos', icon: 'bi-hospital' }
         : { id: 'mapa', label: 'Mapa GPS', icon: 'bi-geo-alt' }
     ];
+    if (isTelecom) {
+      tabs.splice(2, 0, { id: 'isp_ops', label: 'Operaciones ISP', icon: 'bi-router' });
+    }
     if (isAdmin) {
       tabs.push({ id: 'conexion', label: 'Conexión QR y Motor IA', icon: 'bi-qr-code' });
       tabs.push({ id: 'conocimiento', label: 'Base de Conocimiento', icon: 'bi-journal-text' });
@@ -421,6 +426,13 @@
     else if (adminTab === 'conocimiento') renderTabConocimiento($body, $app);
     else if (adminTab === 'marca') renderTabMarca($body, $app);
     else if (adminTab === 'equipo') renderTabEquipo($body, $app);
+    else if (adminTab === 'isp_ops') {
+      if (window.BotIspUI && window.BotIspUI.render) {
+        window.BotIspUI.render($body, orgData);
+      } else {
+        $body.innerHTML = '<div class="alert alert-warning small">Falta cargar <code>isp-ui.js</code> en index.html.</div>';
+      }
+    }
   }
 
   function renderTabResumen($el, $app) {
