@@ -274,6 +274,18 @@
     return '#10b981';
   }
 
+  function ensureNapLabelCss() {
+    if (document.getElementById('bnNapLabelStyle')) return;
+    const st = document.createElement('style');
+    st.id = 'bnNapLabelStyle';
+    st.textContent =
+      '.bn-nap-lbl{background:rgba(15,23,42,.86);color:#fff;border:1px solid rgba(255,255,255,.45);' +
+      'border-radius:4px;padding:1px 5px;font-size:10px;font-weight:700;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;' +
+      'white-space:nowrap;box-shadow:0 1px 3px rgba(0,0,0,.35);pointer-events:none;line-height:1.25;}' +
+      '.bn-nap-lbl-wrap{background:transparent!important;border:0!important;}';
+    document.head.appendChild(st);
+  }
+
   function napBadge(nap) {
     const sem = nap.semaforo || 'verde';
     const pct = Number(nap.porcentaje_uso || 0);
@@ -292,11 +304,11 @@
   }
 
   function downloadNapsCsvTemplate(orgSlug) {
-    const headers = ['codigo_nap', 'sector', 'troncal', 'latitud', 'longitud', 'puertos_totales', 'puertos_ocupados', 'radio_cobertura_m', 'estado', 'notas'];
+    const headers = ['codigo_nap', 'sector', 'troncal', 'latitud', 'longitud', 'coordenada', 'puertos_totales', 'puertos_ocupados', 'puertos_danados', 'puertos_libres', 'porcentaje_uso', 'radio_cobertura_m', 'estado', 'notas'];
     const sample = [
-      ['NAP-04', 'Centro / Av. Amazonas', 'OLT-01 / PON-1', '-4.065900', '-78.956200', '16', '5', '250', 'Activa', 'Baja ocupación - vender'],
-      ['NAP-08', 'Sector Sur / El Limón', 'OLT-01 / PON-2', '-4.071400', '-78.954800', '8', '7', '250', 'Activa', 'Queda 1 puerto libre'],
-      ['NAP-12', 'Barrio Norte / Av. del Maestro', 'OLT-01 / PON-1', '-4.063100', '-78.952900', '8', '8', '250', 'Saturada', 'Evaluar splitter adicional']
+      ['NAP-04', 'Centro / Av. Amazonas', 'F01M01 / A1', '-4.065900', '-78.956200', '-4.065900, -78.956200', '16', '5', '0', '11', '31.3', '250', 'Activa', 'Baja ocupación - vender'],
+      ['NAP-08', 'Sector Sur / El Limón', 'F01M02 / B3', '-4.071400', '-78.954800', '-4.071400, -78.954800', '8', '7', '0', '1', '87.5', '250', 'Activa', 'Queda 1 puerto libre'],
+      ['NAP-12', 'Barrio Norte / Av. del Maestro', 'F01M01 / C4', '-4.063100', '-78.952900', '-4.063100, -78.952900', '8', '8', '0', '0', '100', '250', 'Saturada', 'Evaluar splitter adicional']
     ];
     const lines = [headers.join(',')].concat(sample.map(function (r) {
       return r.map(function (v) { return '"' + String(v).replace(/"/g, '""') + '"'; }).join(',');
@@ -898,10 +910,12 @@
       noticeText: '🔧 *Aviso Técnico — {empresa}*\n\nHola {nombre}, informamos trabajos de mantenimiento preventivo en el sector *{sector}*. El servicio podría presentar intermitencia breve y se restablecerá automáticamente.\n\nAgradecemos tu comprensión.',
       noticeExcluded: {},
       napFilter: 'TODOS',
+      napSectorFilter: 'TODOS',
       napSearch: '',
       napBasemap: 'streets',
       napShowRadius: true,
       napShowDemand: true,
+      napShowLabels: true,
       editingNap: null,
       napMapInstance: null,
       editingClient: null,
@@ -1511,17 +1525,22 @@
       existingNaps.forEach(function (n) {
         if (n.codigo_nap) existingCodes[String(n.codigo_nap).toUpperCase().replace(/[^A-Z0-9_-]/g, '')] = true;
       });
+      const CHUNK_SIZE = 500;
       let parsedNaps = [];
 
       window.BotApp.openModal(
         'Importar Cajas NAP (CSV / KML / GeoJSON de QGIS)',
-        '<div class="small text-secondary mb-2">Carga tus cajas NAP directamente desde <strong>QGIS</strong> (<code>.geojson</code>, <code>.kml</code> o <code>.csv</code> en WGS84 EPSG:4326) o <strong>Google Earth</strong>. Si un código NAP ya existe, actualiza su ubicación y ocupación sin duplicarlo.</div>' +
+        '<div class="small text-secondary mb-2">Carga tus cajas NAP directamente desde <strong>QGIS</strong> (<code>.geojson</code>, <code>.kml</code> o <code>.csv</code> en WGS84 EPSG:4326) o <strong>Google Earth</strong>. Si el archivo supera 500 cajas, se envía automáticamente en lotes hasta importar el 100%.</div>' +
         '<div class="d-flex flex-wrap gap-2 mb-3">' +
           '<input type="file" id="napImpFile" accept=".csv,.kml,.geojson,.json,text/csv,application/vnd.google-earth.kml+xml" class="form-control form-control-sm" style="flex:1;min-width:200px;" />' +
           '<button type="button" id="napBtnDlTpl" class="btn btn-outline-success btn-sm text-nowrap"><i class="bi bi-download me-1"></i>Plantilla CSV</button>' +
         '</div>' +
         '<div id="napImpPreview" class="small text-secondary py-2">Selecciona un archivo <code>.csv</code>, <code>.kml</code> o <code>.geojson</code> para previsualizar las cajas detectadas...</div>' +
-        '<div class="text-secondary mt-2" style="font-size:11px;"><i class="bi bi-info-circle me-1"></i>En QGIS: clic derecho sobre tu capa de NAPs → <em>Exportar → Guardar objetos como...</em> → formato <strong>GeoJSON</strong> o <strong>KML</strong> con SRC <strong>EPSG:4326 (WGS 84)</strong>.</div>',
+        '<div id="napImpProgressWrap" class="d-none mt-2">' +
+          '<div class="small fw-semibold text-primary mb-1" id="napImpProgressLbl">Preparando lotes...</div>' +
+          '<div class="progress" style="height:8px;"><div id="napImpProgressBar" class="progress-bar bg-success progress-bar-striped progress-bar-animated" style="width:0%"></div></div>' +
+        '</div>' +
+        '<div class="text-secondary mt-2" style="font-size:11px;"><i class="bi bi-info-circle me-1"></i>En QGIS: clic derecho sobre tu capa de NAPs → <em>Exportar → Guardar objetos como...</em> → formato <strong>GeoJSON</strong>, <strong>KML</strong> o <strong>CSV</strong> en SRC <strong>EPSG:4326 (WGS 84)</strong>.</div>',
         '<button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>' +
         '<button type="button" class="btn bn-btn-primary btn-sm fw-semibold" id="napImpRunBtn" disabled><i class="bi bi-upload me-1"></i>Importar NAPs</button>'
       );
@@ -1530,6 +1549,9 @@
       const fileInp = document.getElementById('napImpFile');
       const runBtn = document.getElementById('napImpRunBtn');
       const prevBox = document.getElementById('napImpPreview');
+      const progWrap = document.getElementById('napImpProgressWrap');
+      const progLbl = document.getElementById('napImpProgressLbl');
+      const progBar = document.getElementById('napImpProgressBar');
 
       fileInp.onchange = function () {
         const f = fileInp.files && fileInp.files[0];
@@ -1548,6 +1570,7 @@
             if (existingCodes[k]) nUpd++;
             else nNew++;
           });
+          const totalBatches = Math.ceil(parsedNaps.length / CHUNK_SIZE);
           const sampleHtml = parsedNaps.slice(0, 6).map(function (n) {
             const pct = Math.round((n.puertos_ocupados / Math.max(1, n.puertos_totales)) * 100);
             return '<tr><td class="font-monospace fw-bold">' + esc(n.codigo_nap) + '</td><td>' + esc(n.sector) + '</td><td class="font-monospace">' + n.latitud + ', ' + n.longitud + '</td><td>' + n.puertos_ocupados + '/' + n.puertos_totales + ' (' + pct + '%)</td><td>' + n.radio_cobertura_m + 'm</td></tr>';
@@ -1557,14 +1580,15 @@
               '<span class="badge text-bg-dark">' + parsedNaps.length + ' cajas detectadas</span>' +
               '<span class="badge text-bg-success">' + nNew + ' nuevas</span>' +
               '<span class="badge text-bg-primary">' + nUpd + ' a actualizar</span>' +
+              (totalBatches > 1 ? '<span class="badge text-bg-info">' + totalBatches + ' lotes automáticos</span>' : '') +
             '</div>' +
             '<div class="table-responsive" style="max-height:210px;"><table class="table table-sm table-bordered mb-0" style="font-size:11px;">' +
               '<thead class="table-light"><tr><th>Código NAP</th><th>Sector</th><th>GPS (Lat, Lng)</th><th>Uso</th><th>Radio</th></tr></thead>' +
               '<tbody>' + sampleHtml + '</tbody>' +
             '</table></div>' +
-            (parsedNaps.length > 6 ? '<div class="text-secondary mt-1" style="font-size:11px;">Mostrando 6 de ' + parsedNaps.length + ' cajas (máx. 1,000 por lote).</div>' : '');
+            (parsedNaps.length > 6 ? '<div class="text-secondary mt-1" style="font-size:11px;">Mostrando 6 de ' + parsedNaps.length + ' cajas. Se importarán todas automáticamente en ' + totalBatches + ' lote(s) de ' + CHUNK_SIZE + '.</div>' : '');
           runBtn.disabled = false;
-          runBtn.innerHTML = '<i class="bi bi-upload me-1"></i>Importar ' + Math.min(parsedNaps.length, 1000) + ' Cajas NAP';
+          runBtn.innerHTML = '<i class="bi bi-upload me-1"></i>Importar ' + parsedNaps.length + ' Cajas NAP';
         };
         reader.readAsText(f, 'UTF-8');
       };
@@ -1572,18 +1596,46 @@
       runBtn.onclick = async function () {
         if (!parsedNaps.length) return;
         runBtn.disabled = true;
-        runBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Importando...';
+        fileInp.disabled = true;
+        progWrap.classList.remove('d-none');
+
+        const total = parsedNaps.length;
+        const totalBatches = Math.ceil(total / CHUNK_SIZE);
+        let sumCreated = 0, sumUpdated = 0, sumSkipped = 0;
+
         try {
-          const r = await window.BotApi.post('org_isp_naps_import', {
-            org_id: orgId,
-            rows: parsedNaps.slice(0, 1000)
-          }, { useTenantShard: true });
+          for (let b = 0; b < totalBatches; b++) {
+            const start = b * CHUNK_SIZE;
+            const chunk = parsedNaps.slice(start, start + CHUNK_SIZE);
+            const endNum = Math.min(total, start + chunk.length);
+            const pct = Math.round(((b) / totalBatches) * 100);
+            progLbl.textContent = 'Importando lote ' + (b + 1) + ' de ' + totalBatches + ' (' + (start + 1) + '–' + endNum + ' de ' + total + ')...';
+            progBar.style.width = Math.max(8, pct) + '%';
+            runBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Lote ' + (b + 1) + '/' + totalBatches + '...';
+
+            const r = await window.BotApi.post('org_isp_naps_import', {
+              org_id: orgId,
+              rows: chunk
+            }, { useTenantShard: true });
+
+            sumCreated += Number(r.created || 0);
+            sumUpdated += Number(r.updated || 0);
+            sumSkipped += Number(r.skipped || 0);
+            progBar.style.width = Math.round(((b + 1) / totalBatches) * 100) + '%';
+          }
+
           window.BotApp.closeModal();
-          window.BotApp.toast(r.message);
-          await loadData({ expectSync: true, syncLabel: 'Sincronizando cajas NAP con el bot WhatsApp...' });
+          if (window.BotApi && window.BotApi.invalidateCache) window.BotApi.invalidateCache();
+          window.BotApp.toast(
+            'Importación completa (' + total + ' filas): ' + sumCreated + ' creadas, ' + sumUpdated + ' actualizadas' +
+            (sumSkipped ? (' · ' + sumSkipped + ' omitidas') : '') + '.'
+          );
+          await loadData({ expectSync: true, syncLabel: 'Sincronizando ' + (sumCreated + sumUpdated) + ' cajas NAP con el bot WhatsApp...' });
         } catch (e) {
           runBtn.disabled = false;
-          runBtn.textContent = 'Importar NAPs';
+          fileInp.disabled = false;
+          runBtn.innerHTML = '<i class="bi bi-upload me-1"></i>Reintentar Importación';
+          progLbl.innerHTML = '<span class="text-danger">Error en lote: ' + esc(e.message) + '</span>';
           window.BotApp.toast('Error: ' + e.message);
         }
       };
@@ -2151,7 +2203,19 @@
           '</div></div>' +
         '</div>';
 
-      // Mapa GIS interactivo (Semáforo NAP + Radios 250m + Radar Demanda)
+      // Sectores / Distribuidores únicos presentes en NAPs_ISP
+      const napSectorSet = {};
+      naps.forEach(function (n) {
+        const s = String(n.sector || '').trim();
+        if (s) napSectorSet[s] = (napSectorSet[s] || 0) + 1;
+      });
+      const napSectorList = Object.keys(napSectorSet).sort();
+      const napSectorOpts = '<option value="TODOS">Todos los sectores (' + naps.length + ')</option>' +
+        napSectorList.map(function (s) {
+          return '<option value="' + esc(s) + '"' + (state.napSectorFilter === s ? ' selected' : '') + '>' + esc(s) + ' (' + napSectorSet[s] + ')</option>';
+        }).join('');
+
+      // Mapa GIS interactivo (Semáforo NAP + Etiquetas + Radios + Radar Demanda)
       const mapCard =
         '<div class="bn-card p-3 mb-3">' +
           '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">' +
@@ -2161,8 +2225,11 @@
               '<span class="badge rounded-pill" style="background:#fef3c7;color:#92400e;">● 70–99% Alerta</span>' +
               '<span class="badge rounded-pill" style="background:#fee2e2;color:#991b1b;">● 100% Saturada</span>' +
               '<span class="badge rounded-pill" style="background:#ede9fe;color:#5b21b6;">◆ Demanda / Proyecto</span>' +
+              '<span id="napLabelHint" class="badge text-bg-light border text-secondary d-none" style="font-size:11px;"></span>' +
             '</div>' +
             '<div class="d-flex flex-wrap align-items-center gap-2">' +
+              (napSectorList.length > 1 ? '<select id="napMapSectorSel" class="form-select form-select-sm w-auto" style="max-width:200px;">' + napSectorOpts + '</select>' : '') +
+              '<div class="form-check form-check-inline small mb-0"><input class="form-check-input" type="checkbox" id="napToggleLbl"' + (state.napShowLabels ? ' checked' : '') + ' /><label class="form-check-label fw-semibold" for="napToggleLbl">Etiquetas</label></div>' +
               '<div class="form-check form-check-inline small mb-0"><input class="form-check-input" type="checkbox" id="napToggleRad"' + (state.napShowRadius ? ' checked' : '') + ' /><label class="form-check-label" for="napToggleRad">Radios</label></div>' +
               '<div class="form-check form-check-inline small mb-0"><input class="form-check-input" type="checkbox" id="napToggleDem"' + (state.napShowDemand ? ' checked' : '') + ' /><label class="form-check-label" for="napToggleDem">Demanda</label></div>' +
               '<div class="btn-group btn-group-sm">' +
@@ -2171,7 +2238,7 @@
               '</div>' +
             '</div>' +
           '</div>' +
-          '<div id="ispNapMap" style="height:380px;width:100%;border-radius:12px;background:#e2e8f0;z-index:1;"></div>' +
+          '<div id="ispNapMap" style="height:400px;width:100%;border-radius:12px;background:#e2e8f0;z-index:1;"></div>' +
         '</div>';
 
       // Formulario CRUD + botones de importación GIS (CSV/KML/GeoJSON)
@@ -2211,6 +2278,7 @@
       // Tabla de Cajas NAP con filtro por oportunidad comercial
       const q = state.napSearch.trim().toLowerCase();
       const filteredNaps = naps.filter(function (n) {
+        if (state.napSectorFilter !== 'TODOS' && String(n.sector || '').trim() !== state.napSectorFilter) return false;
         if (state.napFilter !== 'TODOS' && n.semaforo !== state.napFilter) return false;
         if (q) {
           const hay = (n.codigo_nap + ' ' + n.sector + ' ' + n.troncal + ' ' + n.estado + ' ' + n.notas).toLowerCase();
@@ -2289,16 +2357,23 @@
     function initNapLeafletMap() {
       const mapEl = $el.querySelector('#ispNapMap');
       if (!mapEl || !window.L) return;
+      ensureNapLabelCss();
+
       if (state.napMapInstance) {
         try { state.napMapInstance.remove(); } catch (e) {}
         state.napMapInstance = null;
       }
 
       const d = state.data || {};
-      const naps = d.naps || [];
+      const allNaps = d.naps || [];
+      const naps = allNaps.filter(function (n) {
+        if (state.napSectorFilter !== 'TODOS' && String(n.sector || '').trim() !== state.napSectorFilter) return false;
+        if (state.napFilter !== 'TODOS' && n.semaforo !== state.napFilter) return false;
+        return n.latitud !== null && n.longitud !== null;
+      });
       const demanda = d.demanda || [];
 
-      const map = window.L.map(mapEl).setView([-4.0669, -78.9549], 14);
+      const map = window.L.map(mapEl, { preferCanvas: true }).setView([-4.0669, -78.9549], 14);
       state.napMapInstance = map;
 
       const tileUrl = state.napBasemap === 'satellite'
@@ -2308,9 +2383,9 @@
 
       const bounds = [];
       const markerByNap = {};
+      const labelLayer = window.L.layerGroup().addTo(map);
 
       naps.forEach(function (n) {
-        if (n.latitud === null || n.longitud === null) return;
         const col = napColorFor(n.semaforo);
         const latlng = [n.latitud, n.longitud];
         bounds.push(latlng);
@@ -2319,10 +2394,10 @@
           window.L.circle(latlng, {
             radius: Number(n.radio_cobertura_m || 250),
             color: col,
-            weight: 1.5,
-            opacity: 0.65,
+            weight: 1.3,
+            opacity: 0.6,
             fillColor: col,
-            fillOpacity: n.semaforo === 'verde' ? 0.13 : 0.08
+            fillOpacity: n.semaforo === 'verde' ? 0.11 : 0.08
           }).addTo(map);
         }
 
@@ -2340,12 +2415,15 @@
           '</div>';
 
         const mk = window.L.circleMarker(latlng, {
-          radius: 9,
+          radius: 8,
           fillColor: col,
           color: '#ffffff',
-          weight: 2.5,
+          weight: 2,
           fillOpacity: 0.95
-        }).bindPopup(popup).addTo(map);
+        })
+          .bindTooltip(esc(n.codigo_nap) + ' · ' + n.porcentaje_uso + '%', { direction: 'top', offset: [0, -8] })
+          .bindPopup(popup)
+          .addTo(map);
         markerByNap[n.codigo_nap] = mk;
       });
 
@@ -2368,13 +2446,59 @@
             color: '#ffffff',
             weight: 2.5,
             fillOpacity: 0.92
-          }).bindPopup(popup).addTo(map);
+          })
+            .bindTooltip('◆ ' + esc(dm.demanda_id) + ' · ' + esc(dm.nombre), { direction: 'top', offset: [0, -8] })
+            .bindPopup(popup)
+            .addTo(map);
         });
       }
 
       if (bounds.length) {
         map.fitBounds(bounds, { padding: [36, 36], maxZoom: 16 });
       }
+
+      // Render dinámico de etiquetas (solo las visibles en pantalla al hacer zoom >= 16 o <= 60 cajas visibles)
+      function syncVisibleLabels() {
+        labelLayer.clearLayers();
+        const hintEl = $el.querySelector('#napLabelHint');
+        if (!state.napShowLabels) {
+          if (hintEl) hintEl.classList.add('d-none');
+          return;
+        }
+        const z = map.getZoom();
+        const viewBounds = map.getBounds();
+        const inView = naps.filter(function (n) {
+          return viewBounds.contains([n.latitud, n.longitud]);
+        });
+
+        const shouldDraw = z >= 16 || inView.length <= 50;
+        if (!shouldDraw) {
+          if (hintEl) {
+            hintEl.textContent = 'Acerca el mapa (zoom 16+) para mostrar ' + inView.length + ' etiquetas';
+            hintEl.classList.remove('d-none');
+          }
+          return;
+        }
+
+        if (hintEl) {
+          hintEl.textContent = 'Mostrando ' + Math.min(inView.length, 140) + ' etiqueta(s)';
+          hintEl.classList.remove('d-none');
+        }
+
+        inView.slice(0, 140).forEach(function (n) {
+          const shortCode = String(n.codigo_nap || '').trim();
+          const icon = window.L.divIcon({
+            className: 'bn-nap-lbl-wrap',
+            html: '<div class="bn-nap-lbl" style="transform:translate(-50%,-24px);">' + esc(shortCode) + '</div>',
+            iconSize: [0, 0],
+            iconAnchor: [0, 0]
+          });
+          window.L.marker([n.latitud, n.longitud], { icon: icon, interactive: false }).addTo(labelLayer);
+        });
+      }
+
+      map.on('zoomend moveend', syncVisibleLabels);
+      setTimeout(syncVisibleLabels, 120);
 
       // Permitir centrar en una NAP desde la tabla
       $el.querySelectorAll('[data-nap-fly]').forEach(function (btn) {
@@ -3096,6 +3220,10 @@
         setTimeout(initNapLeafletMap, 60);
       }
 
+      const napMapSecSel = $el.querySelector('#napMapSectorSel');
+      if (napMapSecSel) napMapSecSel.onchange = function () { state.napSectorFilter = napMapSecSel.value; draw(); };
+      const napToggleLbl = $el.querySelector('#napToggleLbl');
+      if (napToggleLbl) napToggleLbl.onchange = function () { state.napShowLabels = napToggleLbl.checked; initNapLeafletMap(); };
       const napToggleRad = $el.querySelector('#napToggleRad');
       if (napToggleRad) napToggleRad.onchange = function () { state.napShowRadius = napToggleRad.checked; initNapLeafletMap(); };
       const napToggleDem = $el.querySelector('#napToggleDem');
