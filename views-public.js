@@ -3,57 +3,134 @@
     return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
+  function getPlanExtras(planId) {
+    const id = String(planId || '').toLowerCase();
+    if (id === 'starter' || id === 'comercial') {
+      return [
+        { icon: 'bi-geo-alt', text: 'Mapa GPS satelital y Portal White-Label (/o/tu-empresa)' },
+        { icon: 'bi-lightning-charge', text: 'Implementación única (Setup): $99 · Pago anual: 2 meses gratis' }
+      ];
+    }
+    if (id === 'pro_byok' || id === 'pro') {
+      return [
+        { icon: 'bi-router', text: 'Suite ISP (Bodega, Escáner ONT, Cobranza /pagar y Avisos NAP)' },
+        { icon: 'bi-hospital', text: 'Suite Salud (Quirófanos, PIN Encamados y Reagendación Masiva)' },
+        { icon: 'bi-file-earmark-spreadsheet', text: 'Importador CSV masivo + Pago anual con 2 meses gratis' }
+      ];
+    }
+    if (id === 'enterprise' || id === 'vip') {
+      return [
+        { icon: 'bi-hdd-network', text: 'API Shard dedicado (alta concurrencia) + Dominio propio' },
+        { icon: 'bi-headset', text: 'Migración asistida, soporte prioritario y modalidad Piloto' }
+      ];
+    }
+    return [];
+  }
+
   async function renderLanding($app) {
     const I18n = window.BotI18n;
     const cfg = window.BOTNEXO_CONFIG || {};
-    const waSupport = cfg.SUPPORT_WHATSAPP ? ('https://wa.me/' + cfg.SUPPORT_WHATSAPP + '?text=' + encodeURIComponent('Hola, deseo información sobre BotNexo SaaS para mi empresa.')) : '#solicitar';
+    const waSupport = cfg.SUPPORT_WHATSAPP ? ('https://wa.me/' + cfg.SUPPORT_WHATSAPP + '?text=' + encodeURIComponent('Hola, deseo información y una demostración de BotNexo para mi empresa.')) : '#solicitar';
 
-    let meta = { active_orgs_count: 2, plans: [] };
+    const fallbackPlans = [
+      {
+        plan_id: 'starter',
+        nombre: 'Plan Comercial',
+        precio_usd: 49,
+        max_usuarios: 3,
+        max_tokens_mes: 1000000,
+        notas_voz: true,
+        permitir_byok_ia: true,
+        permitir_byok_mail: false,
+        descripcion: 'Ideal para oficinas, comercios e ISPs iniciales (hasta 400 abonados).'
+      },
+      {
+        plan_id: 'pro_byok',
+        nombre: 'Plan Operaciones Pro (BYOK)',
+        precio_usd: 89,
+        max_usuarios: 8,
+        max_tokens_mes: 3000000,
+        notas_voz: true,
+        permitir_byok_ia: true,
+        permitir_byok_mail: true,
+        descripcion: 'Suite completa para ISPs (Bodega, ONTs, Cobranza y NAP) y Clínicas.'
+      },
+      {
+        plan_id: 'enterprise',
+        nombre: 'Plan Enterprise VIP',
+        precio_usd: 169,
+        max_usuarios: 20,
+        max_tokens_mes: 10000000,
+        notas_voz: true,
+        permitir_byok_ia: true,
+        permitir_byok_mail: true,
+        descripcion: 'Alta concurrencia con API Shard dedicado, dominio propio y soporte prioritario.'
+      }
+    ];
+
+    let meta = { active_orgs_count: 3, plans: [] };
     try {
       meta = await window.BotApi.post('public_landing', {}, { anonymous: true });
+      if (!meta || !Array.isArray(meta.plans) || !meta.plans.length) {
+        meta = Object.assign({}, meta || {}, { plans: fallbackPlans });
+      }
     } catch (e) {
-      // Si aún no se configuró API_BASE_URL, mostrar landing comercial con planes referenciales
-      meta.plans = [
-        { plan_id: 'starter', nombre: 'Plan Starter (Llave en Mano)', precio_usd: 29, max_usuarios: 5, max_tokens_mes: 1000000, notas_voz: true, permitir_byok_ia: false, permitir_byok_mail: false, descripcion: 'Ideal para oficinas, consultorios y negocios locales.' },
-        { plan_id: 'pro_byok', nombre: 'Plan Pro Multi-LLM (BYOK)', precio_usd: 49, max_usuarios: 15, max_tokens_mes: 3000000, notas_voz: true, permitir_byok_ia: true, permitir_byok_mail: true, descripcion: 'Para ISPs, clínicas y empresas con API Key propia (OpenAI, Gemini o Claude).' },
-        { plan_id: 'enterprise', nombre: 'Plan Enterprise VIP', precio_usd: 99, max_usuarios: 50, max_tokens_mes: 10000000, notas_voz: true, permitir_byok_ia: true, permitir_byok_mail: true, descripcion: 'Alta concurrencia con shard dedicado y soporte prioritario.' }
-      ];
+      meta.plans = fallbackPlans;
     }
 
     const sectorCards = Object.keys(I18n.INDUSTRIES).map(function (key) {
       const ind = I18n.INDUSTRIES[key];
+      const items = (Array.isArray(ind.highlights) && ind.highlights.length)
+        ? ind.highlights
+        : [ind.queues.Ventas, ind.queues.Reparaciones, ind.queues.Agente];
       return '<div class="col-md-6 col-lg-3">' +
         '<div class="bn-card p-4 h-100">' +
-          '<div class="d-inline-flex align-items-center justify-content-center rounded-3 bg-success-subtle text-success mb-3" style="width:44px;height:44px"><i class="bi ' + esc(ind.icon) + ' fs-5"></i></div>' +
+          '<div class="d-flex justify-content-between align-items-start mb-3">' +
+            '<div class="d-inline-flex align-items-center justify-content-center rounded-3 bg-success-subtle text-success" style="width:44px;height:44px"><i class="bi ' + esc(ind.icon) + ' fs-5"></i></div>' +
+            (ind.badge ? '<span class="badge text-bg-light border text-success fw-semibold">' + esc(ind.badge) + '</span>' : '') +
+          '</div>' +
           '<h6 class="fw-bold mb-2">' + esc(ind.label) + '</h6>' +
           '<ul class="list-unstyled small text-secondary mb-0">' +
-            '<li><i class="bi bi-check2 text-success me-1"></i>' + esc(ind.queues.Ventas) + '</li>' +
-            '<li><i class="bi bi-check2 text-success me-1"></i>' + esc(ind.queues.Reparaciones) + '</li>' +
-            '<li><i class="bi bi-check2 text-success me-1"></i>' + esc(ind.queues.Agente) + '</li>' +
+            items.map(function (item) {
+              return '<li class="mb-1"><i class="bi bi-check2 text-success me-1"></i>' + esc(item) + '</li>';
+            }).join('') +
           '</ul>' +
         '</div>' +
       '</div>';
     }).join('');
 
     const planCards = (meta.plans || []).map(function (p) {
-      const isPro = p.plan_id === 'pro_byok';
+      const isPro = p.plan_id === 'pro_byok' || p.plan_id === 'pro';
+      const extras = getPlanExtras(p.plan_id);
+      const anualPrice = Number(p.precio_usd || 0) * 10;
       return '<div class="col-md-4">' +
-        '<div class="bn-card p-4 h-100 d-flex flex-column justify-content-between ' + (isPro ? 'border-success border-2' : '') + '">' +
+        '<div class="bn-card p-4 h-100 d-flex flex-column justify-content-between ' + (isPro ? 'border-success border-2 shadow-sm' : '') + '">' +
           '<div>' +
-            (isPro ? '<span class="badge text-bg-success mb-2">Más solicitado</span>' : '') +
+            (isPro ? '<span class="badge text-bg-success mb-2">Recomendado · Más solicitado</span>' : '') +
             '<h5 class="fw-bold mb-1">' + esc(p.nombre) + '</h5>' +
             '<p class="small text-secondary mb-3">' + esc(p.descripcion) + '</p>' +
-            '<div class="fs-2 fw-black mb-3">$' + esc(p.precio_usd) + '<span class="fs-6 fw-normal text-secondary"> USD / mes</span></div>' +
+            '<div class="mb-3">' +
+              '<div class="fs-2 fw-black lh-1">$' + esc(p.precio_usd) + '<span class="fs-6 fw-normal text-secondary"> USD / mes</span></div>' +
+              (anualPrice > 0 ? '<div class="small text-success fw-semibold mt-1">Plan anual: $' + anualPrice.toLocaleString() + ' USD/año (2 meses gratis)</div>' : '') +
+            '</div>' +
             '<ul class="list-unstyled small text-secondary mb-4">' +
-              '<li class="mb-1"><i class="bi bi-people text-success me-2"></i>Hasta ' + esc(p.max_usuarios) + ' usuarios en panel</li>' +
+              '<li class="mb-1"><i class="bi bi-people text-success me-2"></i>Hasta ' + esc(p.max_usuarios) + ' usuarios en panel (RBAC + MFA)</li>' +
               '<li class="mb-1"><i class="bi bi-mic text-success me-2"></i>Notas de voz IA: ' + (p.notas_voz ? 'Sí' : 'No') + '</li>' +
-              '<li class="mb-1"><i class="bi bi-cpu text-success me-2"></i>Motor IA BYOK (OpenAI/Gemini/Claude): ' + (p.permitir_byok_ia ? 'Sí' : 'Plan servidor') + '</li>' +
-              '<li class="mb-1"><i class="bi bi-envelope text-success me-2"></i>Correo BYOK (Brevo/Resend): ' + (p.permitir_byok_mail ? 'Sí' : 'No') + '</li>' +
+              '<li class="mb-1"><i class="bi bi-cpu text-success me-2"></i>Motor IA BYOK (OpenAI/Gemini/Claude): ' + (p.permitir_byok_ia ? 'Sí (costo real proveedor)' : 'Plan servidor') + '</li>' +
+              '<li class="mb-1"><i class="bi bi-envelope text-success me-2"></i>Correo BYOK (Brevo/Resend): ' + (p.permitir_byok_mail ? 'Sí' : 'Opcional') + '</li>' +
+              extras.map(function (ex) {
+                return '<li class="mb-1"><i class="bi ' + esc(ex.icon) + ' text-success me-2"></i>' + esc(ex.text) + '</li>';
+              }).join('') +
             '</ul>' +
           '</div>' +
           '<a href="#solicitar" data-plan-pick="' + esc(p.plan_id) + '" class="btn ' + (isPro ? 'bn-btn-primary' : 'btn-outline-success fw-semibold') + ' w-100">Solicitar este plan</a>' +
         '</div>' +
       '</div>';
+    }).join('');
+
+    const planSelectOpts = (meta.plans || []).map(function (p) {
+      const isPro = p.plan_id === 'pro_byok' || p.plan_id === 'pro';
+      return '<option value="' + esc(p.plan_id) + '"' + (isPro ? ' selected' : '') + '>' + esc(p.nombre) + ' ($' + esc(p.precio_usd) + '/mes)</option>';
     }).join('');
 
     const countryOpts = Object.keys(I18n.COUNTRIES).map(function (code) {
@@ -74,9 +151,9 @@
                 '<a href="' + waSupport + '" target="_blank" class="btn btn-outline-success fw-semibold px-4 py-2 rounded-3"><i class="bi bi-whatsapp me-2"></i>WhatsApp</a>' +
               '</div>' +
               '<div class="d-flex flex-wrap gap-3 small text-secondary">' +
-                '<span><i class="bi bi-building text-success me-1"></i>Multi-organización</span>' +
-                '<span><i class="bi bi-globe2 text-success me-1"></i>7+ países · ES / PT-BR</span>' +
-                '<span><i class="bi bi-shield-lock text-success me-1"></i>MFA TOTP + Step-Up</span>' +
+                '<span><i class="bi bi-building text-success me-1"></i>Multi-organización aislada</span>' +
+                '<span><i class="bi bi-upc-scan text-success me-1"></i>Escáner ONT y Bodega FTTH</span>' +
+                '<span><i class="bi bi-shield-lock text-success me-1"></i>MFA TOTP + Caché Edge</span>' +
               '</div>' +
             '</div>' +
             '<div class="col-lg-5">' +
@@ -92,7 +169,7 @@
                 '<label class="form-label small fw-bold mb-1">Ir directo a una organización</label>' +
                 '<div class="input-group">' +
                   '<span class="input-group-text small">/o/</span>' +
-                  '<input type="text" id="quickOrgSlug" class="form-control" placeholder="ej: gonet o cnt-zamora" />' +
+                  '<input type="text" id="quickOrgSlug" class="form-control" placeholder="ej: go_net o clinica-sur" />' +
                   '<button class="btn bn-btn-primary" type="button" id="btnQuickOrg">Abrir</button>' +
                 '</div>' +
               '</div>' +
@@ -106,7 +183,7 @@
           '<div class="text-center mb-4">' +
             '<span class="bn-eyebrow">Multi-Rubro</span>' +
             '<h2 class="fw-bold">' + esc(I18n.t('sec_sectors')) + '</h2>' +
-            '<p class="small text-secondary">El mismo motor de IA se adapta a las colas de atención y catálogo de conocimiento de cada negocio.</p>' +
+            '<p class="small text-secondary">El mismo motor de IA se adapta a los flujos operativos, colas y base de conocimiento de cada negocio.</p>' +
           '</div>' +
           '<div class="row g-4">' + sectorCards + '</div>' +
         '</div>' +
@@ -116,9 +193,13 @@
         '<div class="container">' +
           '<div class="text-center mb-4">' +
             '<span class="bn-eyebrow">Suscripciones</span>' +
-            '<h2 class="fw-bold">' + esc(I18n.t('sec_plans')) + '</h2>' +
+            '<h2 class="fw-bold mb-2">' + esc(I18n.t('sec_plans')) + '</h2>' +
+            '<p class="small text-secondary mb-0">Sin costos ocultos por conversación. Los flujos de saldo, cobranza, escáner ONT y avisos NAP consumen <strong>0 tokens IA</strong>.</p>' +
           '</div>' +
           '<div class="row g-4">' + planCards + '</div>' +
+          '<div class="text-center mt-4 small text-secondary">' +
+            '<i class="bi bi-stars text-success me-1"></i>Implementación inicial (Setup) con <strong>$0 de costo</strong> al contratar plan anual · Disponible modalidad <strong>Piloto Operativo</strong> para contratistas y distribuidores regionales.' +
+          '</div>' +
         '</div>' +
       '</section>' +
 
@@ -132,7 +213,7 @@
             '</div>' +
             '<form id="leadForm" class="row g-3">' +
               '<div class="col-md-6"><label class="form-label small fw-semibold">Tu nombre *</label><input type="text" id="ldNombre" class="form-control" required /></div>' +
-              '<div class="col-md-6"><label class="form-label small fw-semibold">Empresa / Organización *</label><input type="text" id="ldEmpresa" class="form-control" placeholder="Ej: Clínica Sur / GONET" required /></div>' +
+              '<div class="col-md-6"><label class="form-label small fw-semibold">Empresa / Organización *</label><input type="text" id="ldEmpresa" class="form-control" placeholder="Ej: GoNet / FibraNet / Clínica Sur" required /></div>' +
               '<div class="col-md-4"><label class="form-label small fw-semibold">Sector / Rubro</label>' +
                 '<select id="ldRubro" class="form-select">' +
                   '<option value="telecom">Telecomunicaciones / ISP</option>' +
@@ -142,14 +223,10 @@
                 '</select></div>' +
               '<div class="col-md-4"><label class="form-label small fw-semibold">País</label><select id="ldPais" class="form-select">' + countryOpts + '</select></div>' +
               '<div class="col-md-4"><label class="form-label small fw-semibold">Plan de interés</label>' +
-                '<select id="ldPlan" class="form-select">' +
-                  '<option value="starter">Starter (Llave en Mano)</option>' +
-                  '<option value="pro_byok" selected>Pro Multi-LLM (BYOK)</option>' +
-                  '<option value="enterprise">Enterprise VIP</option>' +
-                '</select></div>' +
+                '<select id="ldPlan" class="form-select">' + planSelectOpts + '</select></div>' +
               '<div class="col-md-6"><label class="form-label small fw-semibold">Correo electrónico *</label><input type="email" id="ldEmail" class="form-control" required /></div>' +
               '<div class="col-md-6"><label class="form-label small fw-semibold">WhatsApp (con código de país) *</label><input type="tel" id="ldWhatsapp" class="form-control" placeholder="+593 99..." required /></div>' +
-              '<div class="col-12"><label class="form-label small fw-semibold">Cuéntanos qué deseas automatizar</label><textarea id="ldMensaje" rows="3" class="form-control" placeholder="Ej: Agendamiento de citas médicas, soporte técnico FTTH, atención comercial 24/7..."></textarea></div>' +
+              '<div class="col-12"><label class="form-label small fw-semibold">Cuéntanos qué deseas automatizar</label><textarea id="ldMensaje" rows="3" class="form-control" placeholder="Ej: Control de bodega y ONTs, cobranza por WhatsApp, avisos por caja NAP, citas médicas..."></textarea></div>' +
               '<div class="col-12"><div id="ldMsg" class="alert d-none small py-2 mb-0"></div></div>' +
               '<div class="col-12 d-flex flex-wrap gap-2 justify-content-end">' +
                 '<a href="' + waSupport + '" target="_blank" class="btn btn-outline-success fw-semibold"><i class="bi bi-whatsapp me-1"></i>Escribir directo por WhatsApp</a>' +
@@ -217,7 +294,7 @@
           '<form id="loginForm">' +
             '<div class="mb-3"><label class="form-label small fw-semibold">Correo electrónico</label><input type="email" id="lgEmail" class="form-control" autocomplete="email" required /></div>' +
             '<div class="mb-3"><label class="form-label small fw-semibold">Contraseña</label><input type="password" id="lgPassword" class="form-control" autocomplete="current-password" required /></div>' +
-            '<div class="mb-3"><label class="form-label small fw-semibold text-secondary">Organización <span class="fw-normal">(opcional)</span></label><input type="text" id="lgSlug" class="form-control form-control-sm" placeholder="ej: gonet, cnt-zamora" value="' + esc(prefillSlug || '') + '" /></div>' +
+            '<div class="mb-3"><label class="form-label small fw-semibold text-secondary">Organización <span class="fw-normal">(opcional)</span></label><input type="text" id="lgSlug" class="form-control form-control-sm" placeholder="ej: go_net, clinica-sur" value="' + esc(prefillSlug || '') + '" /></div>' +
             '<div id="lgErr" class="alert alert-danger py-2 px-3 small d-none"></div>' +
             '<button type="submit" id="btnLgSubmit" class="btn bn-btn-primary w-100 py-2">Ingresar</button>' +
           '</form>' +

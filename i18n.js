@@ -13,7 +13,13 @@
     telecom: {
       label: 'Telecomunicaciones / ISP',
       icon: 'bi-router-fill',
+      badge: 'Suite FTTH',
       queues: { Ventas: 'Contrataciones', Reparaciones: 'Soporte / Fallas', Agente: 'Asesor Humano' },
+      highlights: [
+        'Ventas con GPS y Despacho Técnico',
+        'Estado de Cuenta (/cuenta) y Cobranza (/pagar)',
+        'Bodega FTTH, Escáner ONT y Avisos NAP'
+      ],
       kbHints: {
         identidad: 'Nombre del ISP, horarios de oficina y cuadrillas técnicas.',
         planes: 'Planes de fibra óptica (Mbps, precio con/sin IVA, instalación).',
@@ -26,7 +32,13 @@
     salud: {
       label: 'Clínicas y Hospitales',
       icon: 'bi-heart-pulse-fill',
+      badge: 'Suite Salud',
       queues: { Ventas: 'Citas Médicas', Reparaciones: 'Consultas / Triaje', Agente: 'Recepción Humana' },
+      highlights: [
+        'Citas Médicas y Triaje Administrativo',
+        'Agenda de Quirófanos y Lista Blanca',
+        'Informes con PIN y Reagendación Masiva'
+      ],
       kbHints: {
         identidad: 'Nombre de la clínica/hospital, especialidades y horarios de atención.',
         planes: 'Consultas, exámenes, tarifas referenciales y seguros aceptados.',
@@ -40,6 +52,11 @@
       label: 'Oficinas y Servicios Profesionales',
       icon: 'bi-building-check',
       queues: { Ventas: 'Cotizaciones / Leads', Reparaciones: 'Casos / Trámites', Agente: 'Ejecutivo Humano' },
+      highlights: [
+        'Cotizaciones, Leads y Seguimiento',
+        'Gestión de Casos y Trámites',
+        'Derivación Inteligente a Ejecutivo'
+      ],
       kbHints: {
         identidad: 'Nombre de la firma/oficina, enfoque de servicio y horarios.',
         planes: 'Catálogo de servicios, asesorías, paquetes y precios referenciales.',
@@ -53,6 +70,11 @@
       label: 'Comercios, Tiendas y Delivery',
       icon: 'bi-bag-check-fill',
       queues: { Ventas: 'Pedidos / Ventas', Reparaciones: 'Reclamos / Garantía', Agente: 'Vendedor Humano' },
+      highlights: [
+        'Catálogo, Pedidos y Ventas 24/7',
+        'Ubicación GPS para Entregas',
+        'Reclamos, Garantías y Asesor'
+      ],
       kbHints: {
         identidad: 'Nombre de la tienda, horarios de despacho y canales oficiales.',
         planes: 'Productos destacados, combos, precios y promociones vigentes.',
@@ -71,11 +93,11 @@
       nav_plans: 'Planes',
       nav_request: 'Solicitar',
       nav_login: 'Ingresar',
-      hero_eyebrow: 'BOTNEXO · PLATAFORMA MULTI-SAAS DE BOTS IA',
-      hero_title: 'Automatiza WhatsApp con IA para cualquier empresa y país.',
-      hero_sub: 'Despliega asistentes inteligentes aislados para ISPs, clínicas, oficinas y comercios. Editor UX sin código, panel en tiempo real, MFA y opción BYOK (OpenAI, Gemini o Claude).',
+      hero_eyebrow: 'BOTNEXO · SUITE OPERATIVA Y BOTS WHATSAPP CON IA',
+      hero_title: 'Automatiza WhatsApp y la operación diaria de tu empresa.',
+      hero_sub: 'Asistentes IA aislados con módulos operativos reales para ISPs (Bodega FTTH, ONTs, Cobranza y Avisos NAP), clínicas, oficinas y comercios. Sin costo por conversación y con opción BYOK (OpenAI, Gemini o Claude).',
       btn_enter_panel: 'Ingresar al panel',
-      btn_request_demo: 'Solicitar servicio',
+      btn_request_demo: 'Solicitar demostración',
       sec_sectors: 'Diseñado para múltiples industrias',
       sec_plans: 'Planes transparentes',
       sec_request: 'Solicita tu plataforma o demostración'
@@ -86,11 +108,11 @@
       nav_plans: 'Planos',
       nav_request: 'Solicitar',
       nav_login: 'Entrar',
-      hero_eyebrow: 'BOTNEXO · PLATAFORMA MULTI-SAAS DE BOTS IA',
-      hero_title: 'Automatize o WhatsApp com IA para qualquer empresa e país.',
-      hero_sub: 'Implante assistentes inteligentes isolados para provedores, clínicas, escritórios e lojas. Editor UX sem código, painel em tempo real, MFA e opção BYOK.',
+      hero_eyebrow: 'BOTNEXO · SUÍTE OPERACIONAL E BOTS WHATSAPP COM IA',
+      hero_title: 'Automatize o WhatsApp e a operação diária da sua empresa.',
+      hero_sub: 'Assistentes IA isolados com módulos operacionais reais para provedores ISP, clínicas, escritórios e lojas. Sem custo por conversa e com opção BYOK (OpenAI, Gemini ou Claude).',
       btn_enter_panel: 'Acessar painel',
-      btn_request_demo: 'Solicitar serviço',
+      btn_request_demo: 'Solicitar demonstração',
       sec_sectors: 'Projetado para vários setores',
       sec_plans: 'Planos transparentes',
       sec_request: 'Solicite sua plataforma ou demonstração'
@@ -163,7 +185,6 @@
   function resolveAccent(primaryHex, bgHex) {
     const p = primaryHex || '#10b981';
     const b = bgHex || '#f8fafc';
-    // Si el color primario tiene contraste < 2.6 contra el fondo (ej. blanco sobre claro), usar fallback legible
     if (contrastRatio(p, b) < 1.8) {
       const fallback = relLuminance(b) > 0.5 ? '#0f172a' : '#10b981';
       return { bg: fallback, fg: contrastFor(fallback) };
