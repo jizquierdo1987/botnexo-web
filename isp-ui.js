@@ -266,6 +266,231 @@
     a.click();
   }
 
+
+  function napColorFor(semaforo) {
+    if (semaforo === 'rojo') return '#ef4444';
+    if (semaforo === 'amarillo') return '#f59e0b';
+    if (semaforo === 'gris') return '#64748b';
+    return '#10b981';
+  }
+
+  function napBadge(nap) {
+    const sem = nap.semaforo || 'verde';
+    const pct = Number(nap.porcentaje_uso || 0);
+    if (sem === 'rojo') return '<span class="badge rounded-pill" style="background:#fee2e2;color:#991b1b;">' + pct + '% · Saturada</span>';
+    if (sem === 'amarillo') return '<span class="badge rounded-pill" style="background:#fef3c7;color:#92400e;">' + pct + '% · Alerta</span>';
+    if (sem === 'gris') return '<span class="badge rounded-pill text-bg-secondary">' + esc(nap.estado || 'Mant.') + '</span>';
+    return '<span class="badge rounded-pill" style="background:#dcfce7;color:#166534;">' + pct + '% · Vender</span>';
+  }
+
+  function demandClassBadge(cls) {
+    const c = String(cls || '').toUpperCase();
+    if (c === 'COBERTURA_OK') return '<span class="badge rounded-pill" style="background:#dcfce7;color:#166534;">Cobertura OK</span>';
+    if (c === 'SATURADA') return '<span class="badge rounded-pill" style="background:#fee2e2;color:#991b1b;">NAP Saturada</span>';
+    if (c === 'AMPLIACION_PROYECTO') return '<span class="badge rounded-pill" style="background:#ede9fe;color:#5b21b6;">Ampliación / Proyecto</span>';
+    return '<span class="badge rounded-pill text-bg-light border text-secondary">Sin Cobertura</span>';
+  }
+
+  function downloadNapsCsvTemplate(orgSlug) {
+    const headers = ['codigo_nap', 'sector', 'troncal', 'latitud', 'longitud', 'puertos_totales', 'puertos_ocupados', 'radio_cobertura_m', 'estado', 'notas'];
+    const sample = [
+      ['NAP-04', 'Centro / Av. Amazonas', 'OLT-01 / PON-1', '-4.065900', '-78.956200', '16', '5', '250', 'Activa', 'Baja ocupación - vender'],
+      ['NAP-08', 'Sector Sur / El Limón', 'OLT-01 / PON-2', '-4.071400', '-78.954800', '8', '7', '250', 'Activa', 'Queda 1 puerto libre'],
+      ['NAP-12', 'Barrio Norte / Av. del Maestro', 'OLT-01 / PON-1', '-4.063100', '-78.952900', '8', '8', '250', 'Saturada', 'Evaluar splitter adicional']
+    ];
+    const lines = [headers.join(',')].concat(sample.map(function (r) {
+      return r.map(function (v) { return '"' + String(v).replace(/"/g, '""') + '"'; }).join(',');
+    }));
+    const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'plantilla_naps_' + (orgSlug || 'isp') + '.csv';
+    a.click();
+  }
+
+  function exportNapsGeoJson(orgSlug, naps) {
+    if (!naps || !naps.length) { window.BotApp.toast('No hay cajas NAP para exportar.'); return; }
+    const fc = {
+      type: 'FeatureCollection',
+      name: (orgSlug || 'isp') + '_naps',
+      crs: { type: 'name', properties: { name: 'urn:ogc:def:crs:OGC:1.3:CRS84' } },
+      features: naps.filter(function (n) { return n.latitud !== null && n.longitud !== null; }).map(function (n) {
+        return {
+          type: 'Feature',
+          properties: {
+            codigo_nap: n.codigo_nap,
+            sector: n.sector,
+            troncal: n.troncal,
+            puertos_totales: n.puertos_totales,
+            puertos_ocupados: n.puertos_ocupados,
+            puertos_libres: n.puertos_libres,
+            porcentaje_uso: n.porcentaje_uso,
+            radio_cobertura_m: n.radio_cobertura_m,
+            estado: n.estado,
+            notas: n.notas
+          },
+          geometry: { type: 'Point', coordinates: [Number(n.longitud), Number(n.latitud)] }
+        };
+      })
+    };
+    const blob = new Blob([JSON.stringify(fc, null, 2)], { type: 'application/geo+json;charset=utf-8;' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = (orgSlug || 'isp') + '_naps_qgis.geojson';
+    a.click();
+  }
+
+  function parseNapNumeric(v) {
+    const n = parseFloat(String(v == null ? '' : v).replace(/[^\d.,-]/g, '').replace(',', '.'));
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function normalizeNapProps(rawObj, fallbackIdx) {
+    const norm = {};
+    Object.keys(rawObj || {}).forEach(function (k) {
+      const nk = String(k || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_|_$/g, '');
+      norm[nk] = rawObj[k];
+    });
+    const pick = function (keys, defVal) {
+      for (let i = 0; i < keys.length; i++) {
+        const v = norm[keys[i]];
+        if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim();
+      }
+      return defVal;
+    };
+
+    const lat = parseNapNumeric(pick(['latitud', 'lat', 'y', 'latitude', 'coord_y'], ''));
+    const lng = parseNapNumeric(pick(['longitud', 'lng', 'lon', 'long', 'x', 'longitude', 'coord_x'], ''));
+    if (lat === null || lng === null || Math.abs(lat) > 90 || Math.abs(lng) > 180 || (lat === 0 && lng === 0)) {
+      return null;
+    }
+
+    const tot = Math.max(1, Math.round(parseNapNumeric(pick(['puertos_totales', 'puertos', 'capacidad', 'total_puertos', 'ports', 'splitter', 'total'], '8')) || 8));
+    let ocu = parseNapNumeric(pick(['puertos_ocupados', 'ocupados', 'usados', 'activos', 'used', 'clientes', 'abonados'], ''));
+    if (ocu === null) {
+      const pct = parseNapNumeric(pick(['porcentaje_uso', 'porcentaje', 'uso_pct', 'ocupacion'], ''));
+      if (pct !== null) ocu = Math.round((pct / 100) * tot);
+      else ocu = 0;
+    }
+    ocu = Math.max(0, Math.min(tot, Math.round(ocu)));
+
+    return {
+      codigo_nap: pick(['codigo_nap', 'codigo', 'nap', 'name', 'nombre', 'id', 'etiqueta', 'label'], 'NAP-' + String(fallbackIdx + 1).padStart(2, '0')),
+      sector: pick(['sector', 'barrio', 'zona', 'nodo', 'ubicacion', 'folder'], 'General'),
+      troncal: pick(['troncal', 'olt', 'pon', 'hilo', 'feeder', 'puerto_pon'], ''),
+      latitud: Number(lat.toFixed(6)),
+      longitud: Number(lng.toFixed(6)),
+      puertos_totales: tot,
+      puertos_ocupados: ocu,
+      radio_cobertura_m: Math.max(50, Math.round(parseNapNumeric(pick(['radio_cobertura_m', 'radio', 'cobertura', 'radius'], '250')) || 250)),
+      estado: pick(['estado', 'status'], ocu >= tot ? 'Saturada' : 'Activa'),
+      notas: pick(['notas', 'nota', 'observaciones', 'description', 'descripcion'], '')
+    };
+  }
+
+  function parseNapsFromFileText(filename, rawText) {
+    const ext = String(filename || '').toLowerCase();
+    const trimmed = String(rawText || '').trim();
+
+    // 1. GeoJSON (exportado directo desde QGIS en EPSG:4326)
+    if (ext.endsWith('.geojson') || ext.endsWith('.json') || trimmed.charAt(0) === '{') {
+      try {
+        const gj = JSON.parse(trimmed);
+        const feats = Array.isArray(gj.features) ? gj.features : [];
+        const out = [];
+        feats.forEach(function (ft, idx) {
+          const geom = ft && ft.geometry;
+          if (!geom || !Array.isArray(geom.coordinates)) return;
+          let coords = null;
+          if (geom.type === 'Point') coords = geom.coordinates;
+          else if (geom.type === 'MultiPoint' && Array.isArray(geom.coordinates[0])) coords = geom.coordinates[0];
+          if (!coords || coords.length < 2) return;
+          const props = Object.assign({}, ft.properties || {}, { longitud: coords[0], latitud: coords[1] });
+          const item = normalizeNapProps(props, idx);
+          if (item) out.push(item);
+        });
+        return out;
+      } catch (e) {
+        return [];
+      }
+    }
+
+    // 2. KML (exportado desde QGIS o Google Earth)
+    if (ext.endsWith('.kml') || trimmed.indexOf('<kml') !== -1 || trimmed.indexOf('<Placemark') !== -1) {
+      try {
+        const parser = new DOMParser();
+        const xml = parser.parseFromString(trimmed, 'text/xml');
+        const placemarks = Array.from(xml.getElementsByTagName('Placemark'));
+        const out = [];
+        placemarks.forEach(function (pm, idx) {
+          const ptEl = pm.getElementsByTagName('Point')[0];
+          const coordEl = ptEl ? ptEl.getElementsByTagName('coordinates')[0] : pm.getElementsByTagName('coordinates')[0];
+          if (!coordEl || !coordEl.textContent) return;
+          const firstTuple = coordEl.textContent.trim().split(/\s+/)[0] || '';
+          const parts = firstTuple.split(',');
+          if (parts.length < 2) return;
+          const props = {
+            longitud: parts[0],
+            latitud: parts[1]
+          };
+          const nameEl = pm.getElementsByTagName('name')[0];
+          if (nameEl && nameEl.textContent) props.codigo_nap = nameEl.textContent.trim();
+          const descEl = pm.getElementsByTagName('description')[0];
+          if (descEl && descEl.textContent) {
+            const plainDesc = descEl.textContent.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+            props.notas = plainDesc.slice(0, 140);
+            const mPorts = plainDesc.match(/(\d{1,2})\s*\/\s*(\d{1,2})/);
+            if (mPorts) {
+              props.puertos_ocupados = mPorts[1];
+              props.puertos_totales = mPorts[2];
+            }
+          }
+          // Leer ExtendedData / SimpleData / Data (QGIS exporta todos los atributos aquí)
+          Array.from(pm.getElementsByTagName('SimpleData')).forEach(function (sd) {
+            const k = sd.getAttribute('name');
+            if (k) props[k] = (sd.textContent || '').trim();
+          });
+          Array.from(pm.getElementsByTagName('Data')).forEach(function (dt) {
+            const k = dt.getAttribute('name');
+            const valEl = dt.getElementsByTagName('value')[0];
+            if (k && valEl) props[k] = (valEl.textContent || '').trim();
+          });
+          const parentFolder = pm.parentNode && pm.parentNode.nodeName === 'Folder'
+            ? pm.parentNode.getElementsByTagName('name')[0]
+            : null;
+          if (!props.sector && parentFolder && parentFolder.textContent) {
+            props.sector = parentFolder.textContent.trim();
+          }
+          const item = normalizeNapProps(props, idx);
+          if (item) out.push(item);
+        });
+        return out;
+      } catch (e) {
+        return [];
+      }
+    }
+
+    // 3. CSV (Excel / QGIS Export CSV)
+    const matrix = parseCsvText(trimmed);
+    if (matrix.length < 2) return [];
+    const headers = matrix[0];
+    const out = [];
+    for (let r = 1; r < matrix.length; r++) {
+      const obj = {};
+      for (let c = 0; c < headers.length; c++) {
+        obj[headers[c]] = matrix[r][c] !== undefined ? matrix[r][c] : '';
+      }
+      const item = normalizeNapProps(obj, r - 1);
+      if (item) out.push(item);
+    }
+    return out;
+  }
+
   // ============================================================================
   // ESCÁNER DE CÓDIGO DE BARRAS / QR WEB v3 (HD + Zoom/Linterna + Foto HD iOS)
   // ============================================================================
@@ -672,6 +897,13 @@
       noticeRef: 'Mantenimiento Nodo NAP',
       noticeText: '🔧 *Aviso Técnico — {empresa}*\n\nHola {nombre}, informamos trabajos de mantenimiento preventivo en el sector *{sector}*. El servicio podría presentar intermitencia breve y se restablecerá automáticamente.\n\nAgradecemos tu comprensión.',
       noticeExcluded: {},
+      napFilter: 'TODOS',
+      napSearch: '',
+      napBasemap: 'streets',
+      napShowRadius: true,
+      napShowDemand: true,
+      editingNap: null,
+      napMapInstance: null,
       editingClient: null,
       editingTech: null,
       editingMat: null,
@@ -696,7 +928,7 @@
       if (!d) return false;
       const cmd = String(d.bot_command || 'NINGUNO').toUpperCase();
       const pendNot = Number(d.notificaciones_pendientes || (d.stats && d.stats.notificaciones_pendientes) || 0);
-      return pendNot > 0 || cmd === 'RECARGAR_ISP_CLIENTES' || cmd === 'ENVIAR_NOTIFICACIONES';
+      return pendNot > 0 || cmd === 'RECARGAR_ISP_CLIENTES' || cmd === 'RECARGAR_ISP_NAPS' || cmd === 'ENVIAR_NOTIFICACIONES';
     }
 
     function scheduleAutoSync(label) {
@@ -707,7 +939,7 @@
       state.syncTimer = setTimeout(async function () {
         if (!document.body.contains($el)) { stopAutoSync(); return; }
         const activeId = document.activeElement ? document.activeElement.id : '';
-        if (/^(cli|tec|isp|mat|mov|ont|pay|av)/.test(activeId)) { scheduleAutoSync(state.syncLabel); return; }
+        if (/^(cli|tec|isp|mat|mov|ont|pay|av|nap|dem)/.test(activeId)) { scheduleAutoSync(state.syncLabel); return; }
 
         state.syncAttempts++;
         try {
@@ -1272,6 +1504,139 @@
       };
     }
 
+
+    function openImportNapsModal() {
+      const existingNaps = (state.data && state.data.naps) || [];
+      const existingCodes = {};
+      existingNaps.forEach(function (n) {
+        if (n.codigo_nap) existingCodes[String(n.codigo_nap).toUpperCase().replace(/[^A-Z0-9_-]/g, '')] = true;
+      });
+      let parsedNaps = [];
+
+      window.BotApp.openModal(
+        'Importar Cajas NAP (CSV / KML / GeoJSON de QGIS)',
+        '<div class="small text-secondary mb-2">Carga tus cajas NAP directamente desde <strong>QGIS</strong> (<code>.geojson</code>, <code>.kml</code> o <code>.csv</code> en WGS84 EPSG:4326) o <strong>Google Earth</strong>. Si un código NAP ya existe, actualiza su ubicación y ocupación sin duplicarlo.</div>' +
+        '<div class="d-flex flex-wrap gap-2 mb-3">' +
+          '<input type="file" id="napImpFile" accept=".csv,.kml,.geojson,.json,text/csv,application/vnd.google-earth.kml+xml" class="form-control form-control-sm" style="flex:1;min-width:200px;" />' +
+          '<button type="button" id="napBtnDlTpl" class="btn btn-outline-success btn-sm text-nowrap"><i class="bi bi-download me-1"></i>Plantilla CSV</button>' +
+        '</div>' +
+        '<div id="napImpPreview" class="small text-secondary py-2">Selecciona un archivo <code>.csv</code>, <code>.kml</code> o <code>.geojson</code> para previsualizar las cajas detectadas...</div>' +
+        '<div class="text-secondary mt-2" style="font-size:11px;"><i class="bi bi-info-circle me-1"></i>En QGIS: clic derecho sobre tu capa de NAPs → <em>Exportar → Guardar objetos como...</em> → formato <strong>GeoJSON</strong> o <strong>KML</strong> con SRC <strong>EPSG:4326 (WGS 84)</strong>.</div>',
+        '<button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>' +
+        '<button type="button" class="btn bn-btn-primary btn-sm fw-semibold" id="napImpRunBtn" disabled><i class="bi bi-upload me-1"></i>Importar NAPs</button>'
+      );
+
+      document.getElementById('napBtnDlTpl').onclick = function () { downloadNapsCsvTemplate(orgSlug); };
+      const fileInp = document.getElementById('napImpFile');
+      const runBtn = document.getElementById('napImpRunBtn');
+      const prevBox = document.getElementById('napImpPreview');
+
+      fileInp.onchange = function () {
+        const f = fileInp.files && fileInp.files[0];
+        if (!f) return;
+        const reader = new FileReader();
+        reader.onload = function (ev) {
+          parsedNaps = parseNapsFromFileText(f.name, ev.target.result || '');
+          if (!parsedNaps.length) {
+            runBtn.disabled = true;
+            prevBox.innerHTML = '<div class="alert alert-warning py-2 mb-0">No se detectaron puntos con coordenadas WGS84 válidas (latitud/longitud). Verifica que tu capa esté en <strong>EPSG:4326</strong> (no UTM) o usa la Plantilla CSV.</div>';
+            return;
+          }
+          let nNew = 0, nUpd = 0;
+          parsedNaps.forEach(function (n) {
+            const k = String(n.codigo_nap || '').toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+            if (existingCodes[k]) nUpd++;
+            else nNew++;
+          });
+          const sampleHtml = parsedNaps.slice(0, 6).map(function (n) {
+            const pct = Math.round((n.puertos_ocupados / Math.max(1, n.puertos_totales)) * 100);
+            return '<tr><td class="font-monospace fw-bold">' + esc(n.codigo_nap) + '</td><td>' + esc(n.sector) + '</td><td class="font-monospace">' + n.latitud + ', ' + n.longitud + '</td><td>' + n.puertos_ocupados + '/' + n.puertos_totales + ' (' + pct + '%)</td><td>' + n.radio_cobertura_m + 'm</td></tr>';
+          }).join('');
+          prevBox.innerHTML =
+            '<div class="d-flex flex-wrap gap-2 mb-2">' +
+              '<span class="badge text-bg-dark">' + parsedNaps.length + ' cajas detectadas</span>' +
+              '<span class="badge text-bg-success">' + nNew + ' nuevas</span>' +
+              '<span class="badge text-bg-primary">' + nUpd + ' a actualizar</span>' +
+            '</div>' +
+            '<div class="table-responsive" style="max-height:210px;"><table class="table table-sm table-bordered mb-0" style="font-size:11px;">' +
+              '<thead class="table-light"><tr><th>Código NAP</th><th>Sector</th><th>GPS (Lat, Lng)</th><th>Uso</th><th>Radio</th></tr></thead>' +
+              '<tbody>' + sampleHtml + '</tbody>' +
+            '</table></div>' +
+            (parsedNaps.length > 6 ? '<div class="text-secondary mt-1" style="font-size:11px;">Mostrando 6 de ' + parsedNaps.length + ' cajas (máx. 1,000 por lote).</div>' : '');
+          runBtn.disabled = false;
+          runBtn.innerHTML = '<i class="bi bi-upload me-1"></i>Importar ' + Math.min(parsedNaps.length, 1000) + ' Cajas NAP';
+        };
+        reader.readAsText(f, 'UTF-8');
+      };
+
+      runBtn.onclick = async function () {
+        if (!parsedNaps.length) return;
+        runBtn.disabled = true;
+        runBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Importando...';
+        try {
+          const r = await window.BotApi.post('org_isp_naps_import', {
+            org_id: orgId,
+            rows: parsedNaps.slice(0, 1000)
+          }, { useTenantShard: true });
+          window.BotApp.closeModal();
+          window.BotApp.toast(r.message);
+          await loadData({ expectSync: true, syncLabel: 'Sincronizando cajas NAP con el bot WhatsApp...' });
+        } catch (e) {
+          runBtn.disabled = false;
+          runBtn.textContent = 'Importar NAPs';
+          window.BotApp.toast('Error: ' + e.message);
+        }
+      };
+    }
+
+    function openManageDemandModal(dm) {
+      const gmaps = (dm.latitud !== null && dm.longitud !== null)
+        ? ('https://www.google.com/maps?q=' + dm.latitud + ',' + dm.longitud)
+        : '';
+      window.BotApp.openModal(
+        'Gestionar Demanda / Proyecto ' + dm.demanda_id,
+        '<div class="bn-stat-box small mb-3">' +
+          '<div class="d-flex justify-content-between py-1 border-bottom"><span class="text-secondary">Interesado:</span><strong>' + esc(dm.nombre) + ' (' + esc(dm.whatsapp || '-') + ')</strong></div>' +
+          '<div class="d-flex justify-content-between py-1 border-bottom"><span class="text-secondary">Referencia:</span><span>' + esc(dm.direccion || '-') + (gmaps ? ' <a href="' + gmaps + '" target="_blank" class="ms-1 fw-semibold">Ver GPS</a>' : '') + '</span></div>' +
+          '<div class="d-flex justify-content-between py-1"><span class="text-secondary">NAP más cercana:</span><strong>' + esc(dm.nap_cercana || 'Ninguna') + (dm.distancia_m ? (' a ' + dm.distancia_m + ' m') : '') + '</strong></div>' +
+        '</div>' +
+        '<div class="mb-2 small"><label class="form-label fw-semibold mb-1">Estado en Proyectos / Comercial</label><select id="demMEst" class="form-select form-select-sm">' +
+          ['Nuevo', 'En evaluación', 'En proyecto', 'Notificado', 'Descartado'].map(function (st) {
+            return '<option value="' + st + '"' + (dm.estado === st ? ' selected' : '') + '>' + st + '</option>';
+          }).join('') +
+        '</select></div>' +
+        '<div class="mb-2 small"><label class="form-label fw-semibold mb-1">Nota técnica / comercial</label><textarea id="demMNota" rows="2" class="form-control form-control-sm" placeholder="Ej: Programada ampliación de 150m de fibra en calle Amazonas para la próxima semana.">' + esc(dm.nota || '') + '</textarea></div>' +
+        '<div class="form-check small"><input class="form-check-input" type="checkbox" id="demMNotifyWa" /><label class="form-check-label fw-semibold text-success" for="demMNotifyWa">Notificar ahora por WhatsApp que ya hay cobertura / visita disponible</label></div>',
+        '<button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>' +
+        '<button type="button" class="btn bn-btn-primary btn-sm fw-semibold" id="demMSaveBtn"><i class="bi bi-check-lg me-1"></i>Guardar Gestión</button>'
+      );
+
+      const btn = document.getElementById('demMSaveBtn');
+      btn.onclick = async function () {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Guardando...';
+        try {
+          const r = await window.BotApi.post('org_isp_demand_update', {
+            org_id: orgId,
+            row_index: dm.row_index,
+            estado: document.getElementById('demMEst').value,
+            nota: (document.getElementById('demMNota').value || '').trim(),
+            notificar_whatsapp: document.getElementById('demMNotifyWa').checked
+          }, { useTenantShard: true });
+          window.BotApp.closeModal();
+          window.BotApp.toast(r.message);
+          await loadData({
+            expectSync: Boolean(r.auto_notified),
+            syncLabel: 'Enviando aviso de cobertura disponible por WhatsApp...'
+          });
+        } catch (e) {
+          btn.disabled = false;
+          btn.textContent = 'Guardar Gestión';
+          window.BotApp.toast('Error: ' + e.message);
+        }
+      };
+    }
+
     function draw() {
       const d = state.data || {
         moneda: 'USD',
@@ -1286,6 +1651,8 @@
         pagos: [],
         notificaciones: [],
         sectores: [],
+        naps: [],
+        demanda: [],
         materiales_por_tecnico: [],
       };
       const st = d.stats || {};
@@ -1329,6 +1696,7 @@
             '<button type="button" data-isp-sub="clientes" class="btn btn-sm fw-semibold ' + (state.subtab === 'clientes' ? 'btn-success' : 'btn-outline-secondary') + '"><i class="bi bi-people me-1"></i>Clientes y ONT (' + (d.clientes || []).length + ')</button>' +
             '<button type="button" data-isp-sub="pagos" class="btn btn-sm fw-semibold ' + (state.subtab === 'pagos' ? 'btn-success' : 'btn-outline-secondary') + '"><i class="bi bi-receipt-cutoff me-1"></i>Cobranza' + (st.pagos_pendientes > 0 ? ' <span class="badge text-bg-warning ms-1">' + st.pagos_pendientes + '</span>' : ' (' + (d.pagos || []).length + ')') + '</button>' +
             '<button type="button" data-isp-sub="avisos" class="btn btn-sm fw-semibold ' + (state.subtab === 'avisos' ? 'btn-success' : 'btn-outline-secondary') + '"><i class="bi bi-broadcast me-1"></i>Avisos NAP' + (st.notificaciones_pendientes > 0 ? ' <span class="badge text-bg-warning ms-1">' + st.notificaciones_pendientes + '</span>' : '') + '</button>' +
+            '<button type="button" data-isp-sub="naps" class="btn btn-sm fw-semibold ' + (state.subtab === 'naps' ? 'btn-success' : 'btn-outline-secondary') + '"><i class="bi bi-diagram-3 me-1"></i>Cajas NAP (' + (d.naps || []).length + ')' + (st.demanda_proyectos > 0 ? ' <span class="badge text-bg-primary ms-1">' + st.demanda_proyectos + '</span>' : '') + '</button>' +
             '<button type="button" data-isp-sub="onts" class="btn btn-sm fw-semibold ' + (state.subtab === 'onts' ? 'btn-success' : 'btn-outline-secondary') + '"><i class="bi bi-upc-scan me-1"></i>ONTs (' + (d.onts || []).length + ')</button>' +
             '<button type="button" data-isp-sub="materiales" class="btn btn-sm fw-semibold ' + (state.subtab === 'materiales' ? 'btn-success' : 'btn-outline-secondary') + '"><i class="bi bi-box-seam me-1"></i>Bodega' + (st.materiales_stock_bajo > 0 ? ' <span class="badge text-bg-danger ms-1">' + st.materiales_stock_bajo + '</span>' : '') + '</button>' +
             '<button type="button" data-isp-sub="tecnicos" class="btn btn-sm fw-semibold ' + (state.subtab === 'tecnicos' ? 'btn-success' : 'btn-outline-secondary') + '"><i class="bi bi-person-gear me-1"></i>Técnicos (' + (d.tecnicos || []).length + ')</button>' +
@@ -1344,6 +1712,7 @@
         : state.subtab === 'clientes' ? renderClientes(d.clientes || [], d.moneda)
         : state.subtab === 'pagos' ? renderPagos(d)
         : state.subtab === 'avisos' ? renderAvisos(d)
+        : state.subtab === 'naps' ? renderNaps(d)
         : state.subtab === 'onts' ? renderOnts(d.onts || [], d.tecnicos || [], d.clientes || [])
         : state.subtab === 'materiales' ? renderMateriales(d)
         : renderTecnicos(d.tecnicos || [], d.onts || []);
@@ -1743,6 +2112,283 @@
       return composerCard + recipCard + outboxCard;
     }
 
+
+    function renderNaps(d) {
+      const naps = d.naps || [];
+      const demanda = d.demanda || [];
+      const st = d.stats || {};
+      const ed = state.editingNap || {
+        row_index: 0, codigo_nap: '', sector: '', troncal: '',
+        latitud: '', longitud: '', puertos_totales: 16, puertos_ocupados: 0,
+        radio_cobertura_m: 250, estado: 'Activa', notas: ''
+      };
+
+      const pctGlobal = st.naps_puertos_totales > 0
+        ? Math.round((st.naps_puertos_ocupados / st.naps_puertos_totales) * 100)
+        : 0;
+
+      const summaryStrip =
+        '<div class="row g-2 mb-3">' +
+          '<div class="col-6 col-md-3"><div class="bn-card p-3 h-100">' +
+            '<div class="small text-secondary">Puertos Libres (Venta)</div>' +
+            '<div class="fs-4 fw-black text-success">' + (st.naps_puertos_libres || 0) + ' <span class="fs-6 fw-normal text-secondary">/ ' + (st.naps_puertos_totales || 0) + '</span></div>' +
+            '<div class="small text-secondary">Uso global de red: <strong>' + pctGlobal + '%</strong></div>' +
+          '</div></div>' +
+          '<div class="col-6 col-md-3"><div class="bn-card p-3 h-100">' +
+            '<div class="small text-secondary">Oportunidad Comercial (&lt;70%)</div>' +
+            '<div class="fs-4 fw-black text-success">' + (st.naps_baja_ocupacion || 0) + ' <span class="fs-6 fw-normal text-secondary">NAPs</span></div>' +
+            '<div class="small text-secondary">Prioridad para pauta y ventas</div>' +
+          '</div></div>' +
+          '<div class="col-6 col-md-3"><div class="bn-card p-3 h-100">' +
+            '<div class="small text-secondary">Alerta / Saturadas</div>' +
+            '<div class="fs-4 fw-black text-danger">' + (st.naps_saturadas || 0) + ' <span class="fs-6 fw-normal text-warning-emphasis">+ ' + (st.naps_alerta || 0) + ' alerta</span></div>' +
+            '<div class="small text-secondary">Evaluar nuevo splitter / caja</div>' +
+          '</div></div>' +
+          '<div class="col-6 col-md-3"><div class="bn-card p-3 h-100">' +
+            '<div class="small text-secondary">Radar Demanda / Proyectos</div>' +
+            '<div class="fs-4 fw-black" style="color:#6d28d9;">' + (st.demanda_proyectos || 0) + ' <span class="fs-6 fw-normal text-secondary">activas</span></div>' +
+            '<div class="small text-secondary">Comando WA: <strong>/cobertura</strong></div>' +
+          '</div></div>' +
+        '</div>';
+
+      // Mapa GIS interactivo (Semáforo NAP + Radios 250m + Radar Demanda)
+      const mapCard =
+        '<div class="bn-card p-3 mb-3">' +
+          '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">' +
+            '<div class="d-flex flex-wrap align-items-center gap-2 small">' +
+              '<span class="fw-bold"><i class="bi bi-map-fill text-success me-1"></i>Mapa Comercial y Técnico de Cajas NAP</span>' +
+              '<span class="badge rounded-pill" style="background:#dcfce7;color:#166534;">● &lt;70% Vender</span>' +
+              '<span class="badge rounded-pill" style="background:#fef3c7;color:#92400e;">● 70–99% Alerta</span>' +
+              '<span class="badge rounded-pill" style="background:#fee2e2;color:#991b1b;">● 100% Saturada</span>' +
+              '<span class="badge rounded-pill" style="background:#ede9fe;color:#5b21b6;">◆ Demanda / Proyecto</span>' +
+            '</div>' +
+            '<div class="d-flex flex-wrap align-items-center gap-2">' +
+              '<div class="form-check form-check-inline small mb-0"><input class="form-check-input" type="checkbox" id="napToggleRad"' + (state.napShowRadius ? ' checked' : '') + ' /><label class="form-check-label" for="napToggleRad">Radios</label></div>' +
+              '<div class="form-check form-check-inline small mb-0"><input class="form-check-input" type="checkbox" id="napToggleDem"' + (state.napShowDemand ? ' checked' : '') + ' /><label class="form-check-label" for="napToggleDem">Demanda</label></div>' +
+              '<div class="btn-group btn-group-sm">' +
+                '<button type="button" class="btn ' + (state.napBasemap === 'streets' ? 'btn-dark' : 'btn-outline-secondary') + '" id="napMapStreets">Calles</button>' +
+                '<button type="button" class="btn ' + (state.napBasemap === 'satellite' ? 'btn-dark' : 'btn-outline-secondary') + '" id="napMapSat">Satélite</button>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div id="ispNapMap" style="height:380px;width:100%;border-radius:12px;background:#e2e8f0;z-index:1;"></div>' +
+        '</div>';
+
+      // Formulario CRUD + botones de importación GIS (CSV/KML/GeoJSON)
+      const formCard =
+        '<div class="bn-card p-3 mb-3">' +
+          '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">' +
+            '<div class="fw-bold small">' + (ed.row_index ? '<i class="bi bi-pencil-square text-primary me-1"></i>Editar Caja ' + esc(ed.codigo_nap) : '<i class="bi bi-plus-circle-fill text-success me-1"></i>Registrar / Actualizar Caja NAP') + '</div>' +
+            '<div class="d-flex flex-wrap gap-1">' +
+              (naps.length === 0 ? '<button type="button" id="napBtnSeedDemo" class="btn btn-outline-success btn-sm fw-semibold"><i class="bi bi-magic me-1"></i>Cargar NAPs Demo</button>' : '') +
+              '<button type="button" id="napBtnImport" class="btn btn-outline-primary btn-sm fw-semibold"><i class="bi bi-geo-alt me-1"></i>Importar CSV / KML / GeoJSON</button>' +
+              (naps.length > 0 ? '<button type="button" id="napBtnRecalc" class="btn btn-outline-dark btn-sm" title="Actualiza ocupación cruzando Clientes_ISP"><i class="bi bi-arrow-repeat me-1"></i>Recalcular Uso</button>' : '') +
+              (naps.length > 0 ? '<button type="button" id="napBtnExpGeo" class="btn btn-outline-secondary btn-sm" title="Descargar GeoJSON para QGIS"><i class="bi bi-download me-1"></i>GeoJSON</button>' : '') +
+            '</div>' +
+          '</div>' +
+          '<div class="row g-2 small">' +
+            '<div class="col-md-2"><label class="form-label fw-semibold mb-1">Código NAP *</label><input id="napCod" class="form-control form-control-sm font-monospace" value="' + esc(ed.codigo_nap) + '" placeholder="NAP-04" /></div>' +
+            '<div class="col-md-3"><label class="form-label fw-semibold mb-1">Sector / Barrio</label><input id="napSec" class="form-control form-control-sm" value="' + esc(ed.sector) + '" placeholder="Centro / Av. Amazonas" /></div>' +
+            '<div class="col-md-2"><label class="form-label fw-semibold mb-1">OLT / Troncal</label><input id="napTronc" class="form-control form-control-sm" value="' + esc(ed.troncal) + '" placeholder="OLT-01 / PON-1" /></div>' +
+            '<div class="col-md-2"><label class="form-label fw-semibold mb-1">Latitud *</label><input id="napLat" class="form-control form-control-sm font-monospace" value="' + esc(ed.latitud != null ? ed.latitud : '') + '" placeholder="-4.065900" /></div>' +
+            '<div class="col-md-3"><label class="form-label fw-semibold mb-1">Longitud *</label><input id="napLng" class="form-control form-control-sm font-monospace" value="' + esc(ed.longitud != null ? ed.longitud : '') + '" placeholder="-78.956200" /></div>' +
+            '<div class="col-md-2"><label class="form-label fw-semibold mb-1">Puertos Totales</label><input id="napTot" type="number" min="1" max="64" class="form-control form-control-sm" value="' + esc(ed.puertos_totales) + '" /></div>' +
+            '<div class="col-md-2"><label class="form-label fw-semibold mb-1">Puertos Ocupados</label><input id="napOcu" type="number" min="0" max="64" class="form-control form-control-sm" value="' + esc(ed.puertos_ocupados) + '" /></div>' +
+            '<div class="col-md-2"><label class="form-label fw-semibold mb-1">Radio (metros)</label><input id="napRad" type="number" min="50" max="1000" step="10" class="form-control form-control-sm" value="' + esc(ed.radio_cobertura_m) + '" /></div>' +
+            '<div class="col-md-2"><label class="form-label fw-semibold mb-1">Estado</label><select id="napEst" class="form-select form-select-sm">' +
+              ['Activa', 'Saturada', 'Mantenimiento', 'Proyectada'].map(function (s) {
+                return '<option value="' + s + '"' + (ed.estado === s ? ' selected' : '') + '>' + s + '</option>';
+              }).join('') +
+            '</select></div>' +
+            '<div class="col-md-4"><label class="form-label fw-semibold mb-1">Notas</label><input id="napNotas" class="form-control form-control-sm" value="' + esc(ed.notas) + '" placeholder="Poste #12, splitter 1:16..." /></div>' +
+          '</div>' +
+          '<div class="mt-2 d-flex gap-2 justify-content-end">' +
+            (ed.row_index ? '<button id="napBtnCancel" type="button" class="btn btn-outline-secondary btn-sm">Cancelar</button>' : '') +
+            '<button id="napBtnSave" type="button" class="btn bn-btn-primary btn-sm fw-semibold">' + (ed.row_index ? 'Guardar Cambios' : '+ Guardar Caja NAP') + '</button>' +
+          '</div>' +
+        '</div>';
+
+      // Tabla de Cajas NAP con filtro por oportunidad comercial
+      const q = state.napSearch.trim().toLowerCase();
+      const filteredNaps = naps.filter(function (n) {
+        if (state.napFilter !== 'TODOS' && n.semaforo !== state.napFilter) return false;
+        if (q) {
+          const hay = (n.codigo_nap + ' ' + n.sector + ' ' + n.troncal + ' ' + n.estado + ' ' + n.notas).toLowerCase();
+          if (hay.indexOf(q) === -1) return false;
+        }
+        return true;
+      });
+
+      const napRows = filteredNaps.map(function (n) {
+        const barColor = napColorFor(n.semaforo);
+        return '<tr>' +
+          '<td class="small text-nowrap"><div class="fw-bold font-monospace text-dark">' + esc(n.codigo_nap) + '</div><div class="text-secondary" style="font-size:11px;">' + esc(n.troncal || '-') + '</div></td>' +
+          '<td class="small"><div class="fw-semibold">' + esc(n.sector) + '</div><div class="text-secondary font-monospace" style="font-size:11px;">' + (n.latitud != null ? (n.latitud + ', ' + n.longitud) : '-') + ' · r=' + n.radio_cobertura_m + 'm</div></td>' +
+          '<td class="small" style="min-width:155px;">' +
+            '<div class="d-flex justify-content-between mb-1"><span><strong>' + n.puertos_ocupados + '/' + n.puertos_totales + '</strong></span><span class="text-success fw-semibold">' + n.puertos_libres + ' libres</span></div>' +
+            '<div class="progress" style="height:6px;"><div class="progress-bar" style="width:' + n.porcentaje_uso + '%;background:' + barColor + ';"></div></div>' +
+          '</td>' +
+          '<td class="small text-nowrap">' + napBadge(n) + '</td>' +
+          '<td class="text-end text-nowrap"><div class="d-inline-flex gap-1">' +
+            '<button type="button" data-nap-fly="' + esc(n.codigo_nap) + '" class="btn btn-outline-success btn-sm py-0 px-2" title="Ubicar en mapa"><i class="bi bi-crosshair"></i></button>' +
+            '<button type="button" data-nap-edit="' + n.row_index + '" class="btn btn-outline-secondary btn-sm py-0 px-2">Editar</button>' +
+            '<button type="button" data-nap-del="' + n.row_index + '" class="btn btn-outline-danger btn-sm py-0 px-2">Eliminar</button>' +
+          '</div></td>' +
+        '</tr>';
+      }).join('');
+
+      const napsTableCard =
+        '<div class="bn-card p-3 mb-3">' +
+          '<div class="d-flex flex-wrap gap-2 align-items-center justify-content-between mb-3">' +
+            '<input id="ispNapSearch" type="text" class="form-control form-control-sm" value="' + esc(state.napSearch) + '" placeholder="Buscar código NAP, sector o troncal..." style="flex:1;min-width:200px;" />' +
+            '<select id="ispNapFilter" class="form-select form-select-sm w-auto">' +
+              '<option value="TODOS"' + (state.napFilter === 'TODOS' ? ' selected' : '') + '>Todas las NAPs (' + naps.length + ')</option>' +
+              '<option value="verde"' + (state.napFilter === 'verde' ? ' selected' : '') + '>🟢 Baja ocupación (&lt;70% — Vender)</option>' +
+              '<option value="amarillo"' + (state.napFilter === 'amarillo' ? ' selected' : '') + '>🟡 Alerta (70%–99%)</option>' +
+              '<option value="rojo"' + (state.napFilter === 'rojo' ? ' selected' : '') + '>🔴 Saturadas (100%)</option>' +
+              '<option value="gris"' + (state.napFilter === 'gris' ? ' selected' : '') + '>⚪ Mantenimiento / Proyectada</option>' +
+            '</select>' +
+            '<button id="napBtnExpCsv" type="button" class="btn btn-outline-secondary btn-sm"><i class="bi bi-download me-1"></i>CSV</button>' +
+          '</div>' +
+          (!filteredNaps.length
+            ? '<div class="py-4 text-center text-secondary small">Aún no hay cajas NAP registradas. Pulsa <strong>Importar CSV / KML / GeoJSON</strong> o <strong>Cargar NAPs Demo</strong> para visualizar el mapa semáforo.</div>'
+            : '<div class="table-responsive"><table class="table table-hover align-middle mb-0">' +
+                '<thead class="small text-secondary"><tr><th>NAP / Troncal</th><th>Sector / GPS</th><th>Ocupación de Puertos</th><th>Semáforo</th><th class="text-end">Acciones</th></tr></thead>' +
+                '<tbody>' + napRows + '</tbody></table></div>') +
+        '</div>';
+
+      // Tabla Radar de Demanda y Proyectos (Demanda_NAP)
+      const demRows = demanda.map(function (dm) {
+        const gmaps = (dm.latitud !== null && dm.longitud !== null) ? ('https://www.google.com/maps?q=' + dm.latitud + ',' + dm.longitud) : '';
+        return '<tr>' +
+          '<td class="small text-nowrap"><div class="fw-bold font-monospace">' + esc(dm.demanda_id) + '</div><div class="text-secondary" style="font-size:11px;">' + esc(dm.fecha) + '</div></td>' +
+          '<td class="small"><div class="fw-semibold">' + esc(dm.nombre) + '</div><div class="text-secondary font-monospace" style="font-size:11px;">' + esc(dm.whatsapp || '-') + '</div></td>' +
+          '<td class="small"><div>' + esc(dm.direccion || 'Pin GPS sin texto') + '</div>' + (gmaps ? '<a href="' + gmaps + '" target="_blank" style="font-size:11px;">Abrir en Google Maps</a>' : '') + '</td>' +
+          '<td class="small">' + demandClassBadge(dm.clasificacion) + '<div class="text-secondary mt-1" style="font-size:11px;">' + (dm.nap_cercana ? (esc(dm.nap_cercana) + ' · ' + dm.distancia_m + ' m') : 'Sin NAP cercana') + '</div></td>' +
+          '<td class="small"><span class="badge text-bg-light border">' + esc(dm.estado) + '</span>' + (dm.nota ? '<div class="text-secondary mt-1" style="font-size:11px;">' + esc(dm.nota) + '</div>' : '') + '</td>' +
+          '<td class="text-end text-nowrap"><button type="button" data-dem-edit="' + dm.row_index + '" class="btn btn-dark btn-sm py-0 px-2 fw-semibold">Gestionar / Avisar</button></td>' +
+        '</tr>';
+      }).join('');
+
+      const demCard =
+        '<div class="bn-card p-3">' +
+          '<div class="d-flex justify-content-between align-items-center mb-2">' +
+            '<div><div class="fw-bold small"><i class="bi bi-radar me-1" style="color:#6d28d9;"></i>Radar de Demanda, Saturación y Proyectos de Ampliación (' + demanda.length + ')</div><div class="small text-secondary">Interesados que consultaron cobertura por WhatsApp (<strong>/cobertura</strong>) donde la caja está saturada o fuera del radio inmediato.</div></div>' +
+            (demanda.length ? '<button id="demBtnExpCsv" type="button" class="btn btn-outline-secondary btn-sm"><i class="bi bi-download me-1"></i>CSV</button>' : '') +
+          '</div>' +
+          (!demanda.length
+            ? '<div class="py-3 text-center text-secondary small">Aún no hay solicitudes de ampliación o sin cobertura. Cuando alguien comparta su ubicación con <strong>/cobertura</strong>, aparecerá aquí y en el mapa en color morado.</div>'
+            : '<div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0">' +
+                '<thead class="small text-secondary"><tr><th>ID / Fecha</th><th>Interesado</th><th>Ubicación</th><th>Diagnóstico / NAP</th><th>Estado</th><th class="text-end">Acciones</th></tr></thead>' +
+                '<tbody>' + demRows + '</tbody></table></div>') +
+        '</div>';
+
+      return summaryStrip + mapCard + formCard + napsTableCard + demCard;
+    }
+
+    function initNapLeafletMap() {
+      const mapEl = $el.querySelector('#ispNapMap');
+      if (!mapEl || !window.L) return;
+      if (state.napMapInstance) {
+        try { state.napMapInstance.remove(); } catch (e) {}
+        state.napMapInstance = null;
+      }
+
+      const d = state.data || {};
+      const naps = d.naps || [];
+      const demanda = d.demanda || [];
+
+      const map = window.L.map(mapEl).setView([-4.0669, -78.9549], 14);
+      state.napMapInstance = map;
+
+      const tileUrl = state.napBasemap === 'satellite'
+        ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+        : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+      window.L.tileLayer(tileUrl, { maxZoom: 19, attribution: state.napBasemap === 'satellite' ? '&copy; Esri' : '&copy; OSM' }).addTo(map);
+
+      const bounds = [];
+      const markerByNap = {};
+
+      naps.forEach(function (n) {
+        if (n.latitud === null || n.longitud === null) return;
+        const col = napColorFor(n.semaforo);
+        const latlng = [n.latitud, n.longitud];
+        bounds.push(latlng);
+
+        if (state.napShowRadius && n.estado !== 'Mantenimiento') {
+          window.L.circle(latlng, {
+            radius: Number(n.radio_cobertura_m || 250),
+            color: col,
+            weight: 1.5,
+            opacity: 0.65,
+            fillColor: col,
+            fillOpacity: n.semaforo === 'verde' ? 0.13 : 0.08
+          }).addTo(map);
+        }
+
+        const popup =
+          '<div style="min-width:210px;font-size:12px;">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">' +
+              '<strong style="font-family:monospace;font-size:13px;">' + esc(n.codigo_nap) + '</strong>' +
+              '<span style="background:' + col + ';color:#fff;padding:1px 7px;border-radius:999px;font-weight:700;font-size:11px;">' + n.porcentaje_uso + '%</span>' +
+            '</div>' +
+            '<div style="margin-bottom:2px;"><strong>Sector:</strong> ' + esc(n.sector) + '</div>' +
+            (n.troncal ? '<div style="color:#475569;margin-bottom:2px;"><strong>Troncal:</strong> ' + esc(n.troncal) + '</div>' : '') +
+            '<div style="margin-bottom:4px;"><strong>Puertos:</strong> ' + n.puertos_ocupados + '/' + n.puertos_totales + ' (<strong style="color:#059669;">' + n.puertos_libres + ' libres</strong>) · Radio ' + n.radio_cobertura_m + 'm</div>' +
+            (n.notas ? '<div style="color:#64748b;font-size:11px;margin-bottom:6px;">' + esc(n.notas) + '</div>' : '') +
+            '<a href="https://www.google.com/maps?q=' + n.latitud + ',' + n.longitud + '" target="_blank" style="display:block;text-align:center;background:#0f172a;color:#fff;padding:4px 8px;border-radius:6px;text-decoration:none;font-weight:600;">Abrir en Google Maps</a>' +
+          '</div>';
+
+        const mk = window.L.circleMarker(latlng, {
+          radius: 9,
+          fillColor: col,
+          color: '#ffffff',
+          weight: 2.5,
+          fillOpacity: 0.95
+        }).bindPopup(popup).addTo(map);
+        markerByNap[n.codigo_nap] = mk;
+      });
+
+      if (state.napShowDemand) {
+        demanda.forEach(function (dm) {
+          if (dm.latitud === null || dm.longitud === null) return;
+          const latlng = [dm.latitud, dm.longitud];
+          bounds.push(latlng);
+          const popup =
+            '<div style="min-width:200px;font-size:12px;">' +
+              '<div style="font-weight:700;color:#6d28d9;margin-bottom:2px;">◆ ' + esc(dm.demanda_id) + ' · ' + esc(dm.clasificacion) + '</div>' +
+              '<div><strong>' + esc(dm.nombre) + '</strong></div>' +
+              '<div style="color:#475569;">' + esc(dm.direccion || 'Sin referencia escrita') + '</div>' +
+              '<div style="color:#64748b;font-size:11px;margin:4px 0;">NAP cercana: ' + esc(dm.nap_cercana || '-') + (dm.distancia_m ? (' (' + dm.distancia_m + ' m)') : '') + '</div>' +
+              '<a href="https://www.google.com/maps?q=' + dm.latitud + ',' + dm.longitud + '" target="_blank" style="display:block;text-align:center;background:#6d28d9;color:#fff;padding:4px 8px;border-radius:6px;text-decoration:none;font-weight:600;">Ver en Google Maps</a>' +
+            '</div>';
+          window.L.circleMarker(latlng, {
+            radius: 8,
+            fillColor: '#7c3aed',
+            color: '#ffffff',
+            weight: 2.5,
+            fillOpacity: 0.92
+          }).bindPopup(popup).addTo(map);
+        });
+      }
+
+      if (bounds.length) {
+        map.fitBounds(bounds, { padding: [36, 36], maxZoom: 16 });
+      }
+
+      // Permitir centrar en una NAP desde la tabla
+      $el.querySelectorAll('[data-nap-fly]').forEach(function (btn) {
+        btn.onclick = function () {
+          const code = btn.getAttribute('data-nap-fly');
+          const mk = markerByNap[code];
+          if (!mk) return;
+          map.flyTo(mk.getLatLng(), 17, { duration: 0.5 });
+          setTimeout(function () { mk.openPopup(); }, 350);
+          mapEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        };
+      });
+    }
+
     function renderOnts(onts, tecnicos, clientes) {
       const ed = state.editingOnt || {
         row_index: 0, serie: '', modelo: '', marca: 'Huawei', mac: '',
@@ -2055,6 +2701,7 @@
           state.editingTech = null;
           state.editingMat = null;
           state.editingOnt = null;
+          state.editingNap = null;
           draw();
         };
       });
@@ -2442,6 +3089,133 @@
           };
         };
       }
+
+
+      // --- Cajas NAP y Radar de Demanda ---
+      if (state.subtab === 'naps') {
+        setTimeout(initNapLeafletMap, 60);
+      }
+
+      const napToggleRad = $el.querySelector('#napToggleRad');
+      if (napToggleRad) napToggleRad.onchange = function () { state.napShowRadius = napToggleRad.checked; initNapLeafletMap(); };
+      const napToggleDem = $el.querySelector('#napToggleDem');
+      if (napToggleDem) napToggleDem.onchange = function () { state.napShowDemand = napToggleDem.checked; initNapLeafletMap(); };
+      const napMapStreets = $el.querySelector('#napMapStreets');
+      if (napMapStreets) napMapStreets.onclick = function () { state.napBasemap = 'streets'; draw(); };
+      const napMapSat = $el.querySelector('#napMapSat');
+      if (napMapSat) napMapSat.onclick = function () { state.napBasemap = 'satellite'; draw(); };
+
+      const napBtnSeed = $el.querySelector('#napBtnSeedDemo');
+      if (napBtnSeed) {
+        napBtnSeed.onclick = async function () {
+          napBtnSeed.disabled = true;
+          napBtnSeed.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Cargando...';
+          try {
+            const r = await window.BotApi.post('org_isp_naps_seed_demo', { org_id: orgId }, { useTenantShard: true });
+            window.BotApp.toast(r.message);
+            await loadData({ expectSync: true, syncLabel: 'Sincronizando NAPs demo con el bot...' });
+          } catch (e) { napBtnSeed.disabled = false; napBtnSeed.textContent = 'Cargar NAPs Demo'; window.BotApp.toast('Error: ' + e.message); }
+        };
+      }
+      const napBtnImp = $el.querySelector('#napBtnImport');
+      if (napBtnImp) napBtnImp.onclick = openImportNapsModal;
+      const napBtnRecalc = $el.querySelector('#napBtnRecalc');
+      if (napBtnRecalc) {
+        napBtnRecalc.onclick = async function () {
+          napBtnRecalc.disabled = true;
+          try {
+            const r = await window.BotApi.post('org_isp_naps_recalc', { org_id: orgId }, { useTenantShard: true });
+            window.BotApp.toast(r.message);
+            await loadData({ expectSync: r.updated > 0, syncLabel: 'Sincronizando ocupación NAP...' });
+          } catch (e) { napBtnRecalc.disabled = false; window.BotApp.toast('Error: ' + e.message); }
+        };
+      }
+      const napBtnExpGeo = $el.querySelector('#napBtnExpGeo');
+      if (napBtnExpGeo) napBtnExpGeo.onclick = function () { exportNapsGeoJson(orgSlug, (state.data && state.data.naps) || []); };
+      const napBtnExpCsv = $el.querySelector('#napBtnExpCsv');
+      if (napBtnExpCsv) napBtnExpCsv.onclick = function () { exportCsv(orgSlug + '_naps_isp.csv', (state.data && state.data.naps) || []); };
+      const demBtnExpCsv = $el.querySelector('#demBtnExpCsv');
+      if (demBtnExpCsv) demBtnExpCsv.onclick = function () { exportCsv(orgSlug + '_demanda_proyectos.csv', (state.data && state.data.demanda) || []); };
+
+      const napSearch = $el.querySelector('#ispNapSearch');
+      if (napSearch) {
+        napSearch.oninput = function () {
+          state.napSearch = napSearch.value;
+          draw();
+          const f = $el.querySelector('#ispNapSearch');
+          if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
+        };
+      }
+      const napFlt = $el.querySelector('#ispNapFilter');
+      if (napFlt) napFlt.onchange = function () { state.napFilter = napFlt.value; draw(); };
+
+      const btnNapSave = $el.querySelector('#napBtnSave');
+      if (btnNapSave) {
+        btnNapSave.onclick = async function () {
+          btnNapSave.disabled = true;
+          btnNapSave.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Guardando...';
+          try {
+            const r = await window.BotApi.post('org_isp_nap_save', {
+              org_id: orgId,
+              row_index: state.editingNap ? state.editingNap.row_index : 0,
+              codigo_nap: ($el.querySelector('#napCod').value || '').trim(),
+              sector: ($el.querySelector('#napSec').value || '').trim(),
+              troncal: ($el.querySelector('#napTronc').value || '').trim(),
+              latitud: ($el.querySelector('#napLat').value || '').trim(),
+              longitud: ($el.querySelector('#napLng').value || '').trim(),
+              puertos_totales: Number($el.querySelector('#napTot').value || 8),
+              puertos_ocupados: Number($el.querySelector('#napOcu').value || 0),
+              radio_cobertura_m: Number($el.querySelector('#napRad').value || 250),
+              estado: $el.querySelector('#napEst').value,
+              notas: ($el.querySelector('#napNotas').value || '').trim(),
+            }, { useTenantShard: true });
+            window.BotApp.toast(r.message);
+            state.editingNap = null;
+            await loadData({ expectSync: true, syncLabel: 'Sincronizando caja NAP con el bot...' });
+          } catch (e) {
+            btnNapSave.disabled = false;
+            btnNapSave.textContent = state.editingNap ? 'Guardar Cambios' : '+ Guardar Caja NAP';
+            window.BotApp.toast('Error: ' + e.message);
+          }
+        };
+      }
+      const btnNapCancel = $el.querySelector('#napBtnCancel');
+      if (btnNapCancel) btnNapCancel.onclick = function () { state.editingNap = null; draw(); };
+
+      $el.querySelectorAll('[data-nap-edit]').forEach(function (b) {
+        b.onclick = function () {
+          const idx = Number(b.getAttribute('data-nap-edit'));
+          const found = ((state.data && state.data.naps) || []).find(function (x) { return x.row_index === idx; });
+          if (found) { state.editingNap = Object.assign({}, found); draw(); }
+        };
+      });
+      $el.querySelectorAll('[data-nap-del]').forEach(function (b) {
+        b.onclick = function () {
+          const idx = Number(b.getAttribute('data-nap-del'));
+          const found = ((state.data && state.data.naps) || []).find(function (x) { return x.row_index === idx; });
+          if (!found) return;
+          window.BotApp.openModal(
+            'Eliminar Caja NAP',
+            '<p class="small mb-0">¿Eliminar la caja <strong class="font-monospace">' + esc(found.codigo_nap) + '</strong> (' + esc(found.sector) + ')?</p>',
+            '<button class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-danger btn-sm fw-semibold" id="btnDelNapOk">Eliminar</button>'
+          );
+          document.getElementById('btnDelNapOk').onclick = async function () {
+            window.BotApp.closeModal();
+            try {
+              const r = await window.BotApi.post('org_isp_nap_delete', { org_id: orgId, row_index: idx }, { useTenantShard: true });
+              window.BotApp.toast(r.message);
+              await loadData({ expectSync: true });
+            } catch (e) { window.BotApp.toast('Error: ' + e.message); }
+          };
+        };
+      });
+      $el.querySelectorAll('[data-dem-edit]').forEach(function (b) {
+        b.onclick = function () {
+          const idx = Number(b.getAttribute('data-dem-edit'));
+          const found = ((state.data && state.data.demanda) || []).find(function (x) { return x.row_index === idx; });
+          if (found) openManageDemandModal(found);
+        };
+      });
 
       // --- Inventario ONTs ---
       const ontScan = $el.querySelector('#ontBtnScan');
