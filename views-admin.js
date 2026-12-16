@@ -113,6 +113,7 @@
           '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">' +
             '<div><span class="bn-eyebrow mb-0">Consola Maestra</span><h3 class="fw-bold mb-0">Plataforma BotNexo</h3></div>' +
             '<div class="d-flex gap-2">' +
+              '<button class="btn btn-outline-secondary btn-sm" id="btnPlatRefresh" title="Actualizar datos"><i class="bi bi-arrow-clockwise"></i></button>' +
               '<button class="btn btn-outline-secondary btn-sm" id="btnPlatMail"><i class="bi bi-envelope-at me-1"></i>Correo Plataforma</button>' +
               '<button class="btn bn-btn-primary btn-sm" id="btnNewOrg"><i class="bi bi-plus-lg me-1"></i>Nueva Organización</button>' +
             '</div>' +
@@ -135,8 +136,22 @@
           '</div>' +
         '</div>';
 
-      document.getElementById('btnNewOrg').onclick = function () { openProvisionModal(null, data.plans); };
-      document.getElementById('btnPlatMail').onclick = function () { openMailByokModal(data.mail_byok, 'PLATFORM', function () { renderPlatformConsole($app); }); };
+      document.getElementById('btnPlatRefresh').onclick = function () {
+        if (window.BotApi && window.BotApi.invalidateCache) window.BotApi.invalidateCache();
+        renderPlatformConsole($app);
+      };
+      document.getElementById('btnNewOrg').onclick = function () {
+        openProvisionModal(null, data.plans, function () {
+          if (window.BotApi && window.BotApi.invalidateCache) window.BotApi.invalidateCache();
+          return renderPlatformConsole($app);
+        });
+      };
+      document.getElementById('btnPlatMail').onclick = function () {
+        openMailByokModal(data.mail_byok, 'PLATFORM', function () {
+          if (window.BotApi && window.BotApi.invalidateCache) window.BotApi.invalidateCache();
+          renderPlatformConsole($app);
+        });
+      };
 
       $app.querySelectorAll('[data-open-org]').forEach(function (btn) {
         btn.onclick = function () {
@@ -246,10 +261,25 @@
         if (fromReq) {
           await window.BotApi.post('platform_update_request', { solicitud_id: fromReq.solicitud_id, estado: 'APROBADA' });
         }
+        const orgNombre = document.getElementById('prNombre').value.trim();
+        const orgSlug = document.getElementById('prSlug').value.trim();
+        const ownerName = document.getElementById('prOwnerName').value.trim() || 'Propietario';
+        const ownerEmail = document.getElementById('prEmail').value.trim();
         window.BotApp.closeModal();
-        const pwdMsg = res.owner && res.owner.temp_password ? (' | Clave temporal Owner: ' + res.owner.temp_password) : '';
-        alert('Organización creada con éxito.' + pwdMsg);
-        if (onDone) onDone();
+        if (window.BotApi && window.BotApi.invalidateCache) window.BotApi.invalidateCache();
+        window.BotApp.toast('Organización "' + orgNombre + '" creada con éxito.');
+        if (typeof onDone === 'function') await onDone();
+        setTimeout(function () {
+          showCredentialsModal({
+            title: 'Organización provisionada',
+            subtitle: orgNombre,
+            empresa: orgNombre,
+            slug: orgSlug,
+            nombre: ownerName,
+            email: ownerEmail,
+            tempPassword: res.owner && res.owner.temp_password ? res.owner.temp_password : ''
+          });
+        }, 250);
       } catch (e) {
         btn.disabled = false;
         btn.textContent = 'Crear Organización';
@@ -398,7 +428,10 @@
         '<div id="adminTabContent"></div>' +
       '</div>';
 
-    document.getElementById('btnOrgRefresh').onclick = function () { renderOrgAdmin($app); };
+    document.getElementById('btnOrgRefresh').onclick = function () {
+      if (window.BotApi && window.BotApi.invalidateCache) window.BotApi.invalidateCache();
+      renderOrgAdmin($app);
+    };
     const sw = document.getElementById('admOrgSwitch');
     if (sw) {
       sw.onchange = function () { selectedOrgOverride = sw.value; renderOrgAdmin($app); };
@@ -1362,7 +1395,7 @@
           const fresh = await window.BotApi.post(
             'org_dashboard',
             { org_id: orgData.organization.org_id },
-            { useTenantShard: true }
+            { useTenantShard: true, bypassCache: true }
           );
           const prevRes = (orgData.system && orgData.system.comando_resultado) || '';
           const nextRes = (fresh.system && fresh.system.comando_resultado) || '';

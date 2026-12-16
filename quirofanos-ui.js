@@ -161,8 +161,8 @@
         try {
           const prevNeeds = needsSync(state.data);
           const [r, encR] = await Promise.all([
-            window.BotApi.post('org_quirofanos_list', { org_id: orgId }, { useTenantShard: true }),
-            window.BotApi.post('org_encamados_list', { org_id: orgId }, { useTenantShard: true }).catch(function () { return state.encData; })
+            window.BotApi.post('org_quirofanos_list', { org_id: orgId }, { useTenantShard: true, bypassCache: true }),
+            window.BotApi.post('org_encamados_list', { org_id: orgId }, { useTenantShard: true, bypassCache: true }).catch(function () { return state.encData; })
           ]);
           state.data = r;
           if (encR && encR.ok) state.encData = encR;
@@ -797,6 +797,7 @@
       if (btnRefresh) {
         btnRefresh.onclick = function () {
           btnRefresh.disabled = true;
+          if (window.BotApi && window.BotApi.invalidateCache) window.BotApi.invalidateCache();
           loadData();
         };
       }

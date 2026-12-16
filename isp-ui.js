@@ -106,7 +106,7 @@
         state.syncAttempts++;
         try {
           const prevNeeds = needsSync(state.data);
-          const r = await window.BotApi.post('org_isp_overview', { org_id: orgId }, { useTenantShard: true });
+          const r = await window.BotApi.post('org_isp_overview', { org_id: orgId }, { useTenantShard: true, bypassCache: true });
           state.data = r;
           if (needsSync(r)) {
             draw();
@@ -545,7 +545,13 @@
 
     function bindEvents() {
       const btnRef = $el.querySelector('#ispBtnRefresh');
-      if (btnRef) btnRef.onclick = function () { btnRef.disabled = true; loadData(); };
+      if (btnRef) {
+        btnRef.onclick = function () {
+          btnRef.disabled = true;
+          if (window.BotApi && window.BotApi.invalidateCache) window.BotApi.invalidateCache();
+          loadData();
+        };
+      }
 
       const btnSeed = $el.querySelector('#ispBtnSeed');
       if (btnSeed) {
