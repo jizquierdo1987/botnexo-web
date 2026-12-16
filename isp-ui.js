@@ -83,7 +83,7 @@
   }
 
   // ============================================================================
-  // ESCÁNER DE CÓDIGO DE BARRAS / QR WEB (0 TOKENS IA — html5-qrcode)
+  // ESCÁNER DE CÓDIGO DE BARRAS / QR WEB v3 (HD + Zoom/Linterna + Foto HD iOS)
   // ============================================================================
   let qrLibPromise = null;
   function ensureQrLibrary() {
@@ -134,6 +134,43 @@
     } catch (e) {}
   }
 
+  function prepareImageFileForScan(file, maxWidth, cropCenterBand) {
+    return new Promise(function (resolve, reject) {
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = function () {
+        try {
+          let sx = 0, sy = 0, sw = img.naturalWidth, sh = img.naturalHeight;
+          if (cropCenterBand) {
+            sy = Math.floor(sh * 0.25);
+            sh = Math.floor(sh * 0.50);
+          }
+          const scale = sw > maxWidth ? (maxWidth / sw) : 1;
+          const cw = Math.max(1, Math.round(sw * scale));
+          const ch = Math.max(1, Math.round(sh * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = cw;
+          canvas.height = ch;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, cw, ch);
+          URL.revokeObjectURL(url);
+          canvas.toBlob(function (blob) {
+            if (!blob) return reject(new Error('No se pudo procesar la foto.'));
+            resolve(new File([blob], 'scan.jpg', { type: 'image/jpeg' }));
+          }, 'image/jpeg', 0.92);
+        } catch (err) {
+          URL.revokeObjectURL(url);
+          reject(err);
+        }
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(url);
+        reject(new Error('No se pudo leer la imagen.'));
+      };
+      img.src = url;
+    });
+  }
+
   async function openBarcodeScanner(opts) {
     const title = (opts && opts.title) || 'Escanear Serie ONT (Código de Barras / QR)';
     const onDetected = (opts && opts.onDetected) || function () {};
@@ -144,34 +181,55 @@
     const overlay = document.createElement('div');
     overlay.id = 'bnBarcodeOverlay';
     overlay.style.cssText =
-      'position:fixed;inset:0;z-index:2060;background:rgba(15,23,42,.82);backdrop-filter:blur(3px);' +
-      'display:flex;align-items:center;justify-content:center;padding:16px;';
+      'position:fixed;inset:0;z-index:2060;background:rgba(15,23,42,.85);backdrop-filter:blur(3px);' +
+      'display:flex;align-items:center;justify-content:center;padding:12px;';
 
     overlay.innerHTML =
-      '<div class="bg-white rounded-4 shadow-lg p-3" style="width:100%;max-width:440px;">' +
+      '<div class="bg-white rounded-4 shadow-lg p-3" style="width:100%;max-width:460px;">' +
         '<div class="d-flex justify-content-between align-items-center mb-2">' +
           '<div class="fw-bold small text-dark"><i class="bi bi-upc-scan text-success me-1"></i>' + esc(title) + '</div>' +
           '<button type="button" class="btn-close btn-sm" id="bnScanClose"></button>' +
         '</div>' +
-        '<div id="bnScanStatus" class="small text-secondary mb-2">Iniciando cámara...</div>' +
-        '<div id="bnScanReader" style="width:100%;min-height:240px;background:#0f172a;border-radius:12px;overflow:hidden;"></div>' +
-        '<div class="d-flex justify-content-between align-items-center mt-2 gap-2">' +
-          '<select id="bnScanCamSel" class="form-select form-select-sm d-none" style="flex:1;"></select>' +
-          '<button type="button" class="btn btn-outline-secondary btn-sm ms-auto" id="bnScanCancel">Cancelar</button>' +
+        '<div id="bnScanStatus" class="small text-secondary mb-2">Iniciando cámara HD...</div>' +
+        '<div style="position:relative;width:100%;min-height:240px;background:#0f172a;border-radius:12px;overflow:hidden;">' +
+          '<div id="bnScanReader" style="width:100%;min-height:240px;"></div>' +
+          '<div style="pointer-events:none;position:absolute;left:6%;right:6%;top:50%;height:2px;background:rgba(239,68,68,.75);box-shadow:0 0 6px rgba(239,68,68,.9);"></div>' +
         '</div>' +
-        '<div class="text-secondary mt-2" style="font-size:11px;"><i class="bi bi-info-circle me-1"></i>Soporta Code 128, Code 39, EAN, DataMatrix y QR (etiquetas Huawei, ZTE, FiberHome). Si usas pistola láser USB, enfoca el campo de texto y escanea directo.</div>' +
+        '<div id="bnScanTools" class="d-none align-items-center gap-2 mt-2">' +
+          '<span class="small text-secondary text-nowrap" id="bnZoomLbl">Zoom 1.0x</span>' +
+          '<input type="range" id="bnZoomRange" class="form-range flex-grow-1 mb-0" min="1" max="3" step="0.1" value="1" />' +
+          '<button type="button" class="btn btn-outline-warning btn-sm d-none text-nowrap" id="bnTorchBtn"><i class="bi bi-lightning-charge-fill"></i> Luz</button>' +
+        '</div>' +
+        '<div class="d-flex flex-wrap justify-content-between align-items-center mt-2 gap-2">' +
+          '<select id="bnScanCamSel" class="form-select form-select-sm d-none" style="flex:1;min-width:150px;"></select>' +
+          '<button type="button" class="btn btn-success btn-sm fw-semibold text-nowrap" id="bnScanPhotoBtn" title="Usa el enfoque macro nativo del celular (0 tokens IA)"><i class="bi bi-camera-fill me-1"></i>Foto HD</button>' +
+          '<input type="file" id="bnScanFileInput" accept="image/*" capture="environment" class="d-none" />' +
+          '<button type="button" class="btn btn-outline-secondary btn-sm" id="bnScanCancel">Cancelar</button>' +
+        '</div>' +
+        '<div class="text-secondary mt-2" style="font-size:11px;line-height:1.35;">' +
+          '<i class="bi bi-lightbulb me-1 text-warning"></i><strong>Tip iPhone / etiquetas pequeñas:</strong> mantén el celular a ~20 cm (sube el Zoom o alinea la línea roja sobre <strong>una sola barra</strong>). Si está muy borroso, toca <strong>Foto HD</strong> para usar el enfoque macro nativo.' +
+        '</div>' +
       '</div>';
 
     document.body.appendChild(overlay);
 
     let html5Qr = null;
     let closed = false;
+    let isRunning = false;
+    let torchOn = false;
+
+    async function stopRunningStream() {
+      if (html5Qr && isRunning) {
+        try { await html5Qr.stop(); } catch (e) {}
+        isRunning = false;
+      }
+    }
 
     async function closeScanner() {
       if (closed) return;
       closed = true;
+      await stopRunningStream();
       if (html5Qr) {
-        try { await html5Qr.stop(); } catch (e) {}
         try { await html5Qr.clear(); } catch (e) {}
       }
       overlay.remove();
@@ -183,17 +241,122 @@
 
     const $status = overlay.querySelector('#bnScanStatus');
     const $camSel = overlay.querySelector('#bnScanCamSel');
+    const $tools = overlay.querySelector('#bnScanTools');
+    const $zoomRange = overlay.querySelector('#bnZoomRange');
+    const $zoomLbl = overlay.querySelector('#bnZoomLbl');
+    const $torchBtn = overlay.querySelector('#bnTorchBtn');
+    const $photoBtn = overlay.querySelector('#bnScanPhotoBtn');
+    const $fileInput = overlay.querySelector('#bnScanFileInput');
+
+    function getActiveVideoTrack() {
+      const videoEl = overlay.querySelector('#bnScanReader video');
+      if (!videoEl || !videoEl.srcObject || !videoEl.srcObject.getVideoTracks) return null;
+      const tracks = videoEl.srcObject.getVideoTracks();
+      return tracks && tracks.length ? tracks[0] : null;
+    }
+
+    function setupTrackControls() {
+      const track = getActiveVideoTrack();
+      if (!track || typeof track.getCapabilities !== 'function') return;
+      try {
+        const caps = track.getCapabilities() || {};
+        let hasAny = false;
+
+        if (caps.zoom && caps.zoom.max > caps.zoom.min) {
+          hasAny = true;
+          $zoomRange.min = String(caps.zoom.min);
+          $zoomRange.max = String(Math.min(caps.zoom.max, 4));
+          $zoomRange.step = String(caps.zoom.step || 0.1);
+          const initZoom = Math.min(Number($zoomRange.max), Math.max(Number($zoomRange.min), 1.5));
+          $zoomRange.value = String(initZoom);
+          $zoomLbl.textContent = 'Zoom ' + Number(initZoom).toFixed(1) + 'x';
+          track.applyConstraints({ advanced: [{ zoom: initZoom }] }).catch(function () {});
+          $zoomRange.oninput = function () {
+            const val = Number($zoomRange.value);
+            $zoomLbl.textContent = 'Zoom ' + val.toFixed(1) + 'x';
+            track.applyConstraints({ advanced: [{ zoom: val }] }).catch(function () {});
+          };
+        }
+
+        if (caps.torch) {
+          hasAny = true;
+          torchOn = false;
+          $torchBtn.classList.remove('d-none');
+          $torchBtn.classList.remove('btn-warning');
+          $torchBtn.classList.add('btn-outline-warning');
+          $torchBtn.onclick = function () {
+            torchOn = !torchOn;
+            track.applyConstraints({ advanced: [{ torch: torchOn }] }).then(function () {
+              $torchBtn.classList.toggle('btn-warning', torchOn);
+              $torchBtn.classList.toggle('btn-outline-warning', !torchOn);
+            }).catch(function () {});
+          };
+        }
+
+        if (hasAny) {
+          $tools.classList.remove('d-none');
+          $tools.classList.add('d-flex');
+        }
+      } catch (e) {}
+    }
+
+    async function handleDecoded(decodedText) {
+      const clean = cleanSerial(decodedText);
+      if (!clean || closed) return;
+      playScanBeep();
+      await closeScanner();
+      window.BotApp.toast('Código escaneado: ' + clean);
+      onDetected(clean);
+    }
+
+    // Botón Foto HD (enfoque macro nativo del celular, 100% local, 0 tokens IA)
+    $photoBtn.onclick = function () { $fileInput.value = ''; $fileInput.click(); };
+    $fileInput.onchange = async function () {
+      const file = $fileInput.files && $fileInput.files[0];
+      if (!file || !html5Qr) return;
+      $status.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Leyendo código desde la foto HD...';
+      await stopRunningStream();
+      try {
+        let decoded = '';
+        try {
+          decoded = await html5Qr.scanFile(file, false);
+        } catch (e1) {
+          // Reintento 1: redimensionar foto 12MP a 1600px para ZXing
+          const resized = await prepareImageFileForScan(file, 1600, false);
+          try {
+            decoded = await html5Qr.scanFile(resized, false);
+          } catch (e2) {
+            // Reintento 2: recortar franja central para aislar la barra principal
+            const cropped = await prepareImageFileForScan(file, 1600, true);
+            decoded = await html5Qr.scanFile(cropped, false);
+          }
+        }
+        if (decoded) {
+          await handleDecoded(decoded);
+          return;
+        }
+      } catch (scanErr) {
+        $status.innerHTML = '<span class="text-danger fw-semibold">No se detectó un código nítido en la foto.</span> Acércate solo hasta que se vea enfocado, con buena luz, y vuelve a intentar.';
+        // Reanudar cámara si sigue abierto
+        if (!closed) {
+          const selVal = $camSel.value || { facingMode: 'environment' };
+          startCamera(selVal).catch(function () {});
+        }
+      }
+    };
+
+    let startCamera = async function () {};
 
     try {
       const Html5Qrcode = await ensureQrLibrary();
       if (closed) return;
-      html5Qr = new Html5Qrcode('bnScanReader');
 
       const formats = window.Html5QrcodeSupportedFormats
         ? [
             window.Html5QrcodeSupportedFormats.CODE_128,
             window.Html5QrcodeSupportedFormats.CODE_39,
             window.Html5QrcodeSupportedFormats.CODE_93,
+            window.Html5QrcodeSupportedFormats.ITF,
             window.Html5QrcodeSupportedFormats.QR_CODE,
             window.Html5QrcodeSupportedFormats.DATA_MATRIX,
             window.Html5QrcodeSupportedFormats.EAN_13,
@@ -201,26 +364,75 @@
           ]
         : undefined;
 
-      const scanConfig = {
-        fps: 12,
-        qrbox: { width: 270, height: 140 },
-        aspectRatio: 1.333,
-        formatsToSupport: formats
+      // IMPORTANTE: formatsToSupport y useBarCodeDetectorIfSupported van en el CONSTRUCTOR
+      html5Qr = new Html5Qrcode('bnScanReader', {
+        formatsToSupport: formats,
+        experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+        verbose: false
+      });
+
+      const buildScanConfig = function (deviceIdOrNull) {
+        const cfg = {
+          fps: 15,
+          qrbox: function (vw, vh) {
+            return {
+              width: Math.max(220, Math.floor(vw * 0.92)),
+              height: Math.max(95, Math.min(130, Math.floor(vh * 0.40)))
+            };
+          },
+          disableFlip: false
+        };
+        if (deviceIdOrNull && typeof deviceIdOrNull === 'string') {
+          cfg.videoConstraints = {
+            deviceId: { exact: deviceIdOrNull },
+            width: { ideal: 1920, min: 1280 },
+            height: { ideal: 1080, min: 720 },
+            focusMode: { ideal: 'continuous' }
+          };
+        } else {
+          cfg.videoConstraints = {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1920, min: 1280 },
+            height: { ideal: 1080, min: 720 },
+            focusMode: { ideal: 'continuous' }
+          };
+        }
+        return cfg;
       };
 
-      const onSuccess = async function (decodedText) {
-        const clean = cleanSerial(decodedText);
-        if (!clean || closed) return;
-        playScanBeep();
-        await closeScanner();
-        window.BotApp.toast('Código escaneado: ' + clean);
-        onDetected(clean);
+      startCamera = async function (cameraIdOrConfig) {
+        await stopRunningStream();
+        $status.textContent = 'Alinea la línea roja sobre UNA sola barra (S/N) a ~20 cm...';
+        const isId = typeof cameraIdOrConfig === 'string';
+        try {
+          await html5Qr.start(
+            cameraIdOrConfig,
+            buildScanConfig(isId ? cameraIdOrConfig : null),
+            handleDecoded,
+            function () {}
+          );
+          isRunning = true;
+          setTimeout(setupTrackControls, 350);
+        } catch (hdErr) {
+          // Respaldo si el navegador rechaza las restricciones Full HD
+          await html5Qr.start(
+            cameraIdOrConfig,
+            {
+              fps: 12,
+              qrbox: function (vw, vh) {
+                return {
+                  width: Math.max(220, Math.floor(vw * 0.92)),
+                  height: Math.max(95, Math.min(130, Math.floor(vh * 0.40)))
+                };
+              }
+            },
+            handleDecoded,
+            function () {}
+          );
+          isRunning = true;
+          setTimeout(setupTrackControls, 350);
+        }
       };
-
-      async function startCamera(cameraIdOrConfig) {
-        $status.textContent = 'Apunta la cámara al código de barras o QR de la etiqueta ONT...';
-        await html5Qr.start(cameraIdOrConfig, scanConfig, onSuccess, function () {});
-      }
 
       try {
         const cams = await Html5Qrcode.getCameras();
@@ -229,23 +441,26 @@
           $camSel.innerHTML = cams.map(function (c, i) {
             return '<option value="' + esc(c.id) + '">' + esc(c.label || ('Cámara ' + (i + 1))) + '</option>';
           }).join('');
-          const backCam = cams.find(function (c) { return /back|rear|trasera|environment/i.test(c.label || ''); });
-          const startId = backCam ? backCam.id : cams[cams.length - 1].id;
+          // En iPhone, priorizar cámara trasera principal / gran angular (evitar ultra-wide borrosa o teleobjetivo)
+          const mainBack =
+            cams.find(function (c) { return /back camera|cámara trasera$/i.test((c.label || '').trim()); }) ||
+            cams.find(function (c) { return /(back|rear|trasera|environment)/i.test(c.label || '') && !/ultra|tele/i.test(c.label || ''); }) ||
+            cams.find(function (c) { return /(back|rear|trasera|environment)/i.test(c.label || ''); });
+          const startId = mainBack ? mainBack.id : cams[cams.length - 1].id;
           $camSel.value = startId;
           $camSel.onchange = async function () {
-            try { await html5Qr.stop(); } catch (e) {}
-            await startCamera($camSel.value);
+            await startCamera($camSel.value).catch(function () {});
           };
           await startCamera(startId);
         } else {
           await startCamera({ facingMode: 'environment' });
         }
       } catch (camErr) {
-        await startCamera({ facingMode: 'user' });
+        await startCamera({ facingMode: 'environment' });
       }
     } catch (err) {
       if (!closed) {
-        $status.innerHTML = '<span class="text-danger fw-semibold">No se pudo abrir la cámara: ' + esc(err.message || err) + '</span>';
+        $status.innerHTML = '<span class="text-danger fw-semibold">No se pudo abrir la cámara en vivo:</span> usa el botón verde <strong>Foto HD</strong> abajo para escanear con la cámara nativa.';
       }
     }
   }
