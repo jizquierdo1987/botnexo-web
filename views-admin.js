@@ -360,6 +360,222 @@
     }
   }
 
+
+  function openQuickGuideModal($app) {
+    if (!orgData || !orgData.organization) return;
+    const org = orgData.organization;
+    const sys = orgData.system || {};
+    const cfg = window.BOTNEXO_CONFIG || {};
+    const role = (orgData.user && orgData.user.role) || '';
+    const isAdmin = ['platform_owner', 'owner', 'admin'].indexOf(role) !== -1;
+    const isCreator = role === 'platform_owner';
+    const rubro = String(org.rubro || 'telecom').toLowerCase();
+    const isTelecom = rubro === 'telecom';
+    const isSalud = rubro === 'salud';
+    const ind = window.BotI18n.getIndustry(rubro);
+
+    const linkedWa = String(sys.numero_vinculado || org.whatsapp_number || '').replace(/[^\d]/g, '');
+    const waLink = linkedWa
+      ? ('https://wa.me/' + linkedWa + '?text=' + encodeURIComponent('Hola ' + org.nombre + ', quiero probar el asistente.'))
+      : '';
+
+    const videoUrl = isTelecom
+      ? (cfg.DEMO_VIDEO_URL_ISP || cfg.DEMO_VIDEO_URL || '')
+      : (isSalud ? (cfg.DEMO_VIDEO_URL_SALUD || cfg.DEMO_VIDEO_URL || '') : (cfg.DEMO_VIDEO_URL || ''));
+
+    const commands = isTelecom
+      ? [
+          { cmd: '/cobertura', desc: 'Verifica cobertura por pin GPS contra Cajas NAP y registra demanda', zero: true },
+          { cmd: '/contratar', desc: 'Captura solicitud de instalación con ubicación GPS', zero: true },
+          { cmd: '/cuenta', desc: 'Consulta saldo pendiente, plan y fecha de corte', zero: true },
+          { cmd: '/pagar', desc: 'Envía foto de comprobante de pago y referencia', zero: true },
+          { cmd: '/soporte', desc: 'Genera ticket técnico con pin GPS para cuadrillas', zero: true },
+          { cmd: '/agente', desc: 'Deriva la conversación a un asesor humano', zero: true }
+        ]
+      : (isSalud
+        ? [
+            { cmd: '/cita', desc: 'Agenda una cita médica con especialidad y horario', zero: true },
+            { cmd: '/consulta', desc: 'Resultados, preparación de exámenes o reagendamiento', zero: true },
+            { cmd: '/informe', desc: 'Consulta estado de paciente hospitalizado con PIN', zero: true },
+            { cmd: '/quirofano', desc: 'Agenda y solicitud de quirófanos (médicos acreditados)', zero: true },
+            { cmd: '/recepcion', desc: 'Contacto directo con recepción o admisión humana', zero: true }
+          ]
+        : [
+            { cmd: '/contratar', desc: 'Inicia solicitud comercial (' + ind.queues.Ventas + ')', zero: true },
+            { cmd: '/soporte', desc: 'Registra caso o trámite (' + ind.queues.Reparaciones + ')', zero: true },
+            { cmd: '/agente', desc: 'Deriva a atención humana (' + ind.queues.Agente + ')', zero: true }
+          ]);
+
+    const adminCommands = isAdmin
+      ? [
+          { cmd: '/estado', desc: 'Diagnóstico del bot, licencia, motor IA y módulos activos', zero: true },
+          { cmd: '/actualizar', desc: 'Recarga al instante Base de Conocimiento, abonados y NAPs', zero: true }
+        ]
+      : [];
+
+    const steps = isTelecom
+      ? [
+          {
+            n: '1',
+            title: 'Atención IA 24/7 (texto o nota de voz)',
+            text: 'Pregunta al bot por planes, velocidades o precios y revisa el historial agrupado por cliente.',
+            tab: 'chats',
+            tabLabel: 'Ver Conversaciones IA'
+          },
+          {
+            n: '2',
+            title: 'Cobertura GPS y Mapa de Cajas NAP',
+            text: 'Envía /cobertura + tu pin GPS en WhatsApp y visualiza las cajas NAP con semáforo de ocupación y Radar de Demanda.',
+            tab: 'isp_ops',
+            tabLabel: 'Abrir Operaciones ISP'
+          },
+          {
+            n: '3',
+            title: 'Saldo (/cuenta) y Cobranza (/pagar)',
+            text: 'Consulta saldo, envía cualquier imagen de prueba con /pagar y apruébala en 1 clic en Cobranza para recibir el recibo automático.',
+            tab: 'isp_ops',
+            tabLabel: 'Ir a Cobranza'
+          },
+          {
+            n: '4',
+            title: 'Soporte técnico, Bodega FTTH y Escáner ONT',
+            text: 'Reporta una falla con /soporte + GPS, despacha la orden al técnico y cierra el ticket devengando materiales y escaneando la serie ONT.',
+            tab: 'isp_ops',
+            tabLabel: 'Ir a Tickets / ONTs'
+          }
+        ]
+      : (isSalud
+        ? [
+            { n: '1', title: 'Consultas IA y guardrails clínicos', text: 'Pregunta por especialidades, horarios o seguros en texto o voz.', tab: 'chats', tabLabel: 'Conversaciones IA' },
+            { n: '2', title: 'Agendamiento de citas (/cita)', text: 'Completa una solicitud y gestiónala desde la cola de Citas Médicas.', tab: 'tickets', tabLabel: 'Ver Citas' },
+            { n: '3', title: 'Quirófanos e Informes con PIN', text: 'Administra salas, médicos acreditados y pacientes encamados.', tab: 'quirofanos', tabLabel: 'Quirófanos' }
+          ]
+        : [
+            { n: '1', title: 'Consultas IA 24/7', text: 'Pregunta al bot sobre servicios, precios y horarios (texto o nota de voz).', tab: 'chats', tabLabel: 'Conversaciones IA' },
+            { n: '2', title: 'Solicitudes y Mapa GPS', text: 'Registra un pedido o caso con ubicación y revísalo en la cola y el Mapa GPS.', tab: 'tickets', tabLabel: 'Ver Solicitudes' },
+            { n: '3', title: 'Editor de Conocimiento', text: 'Actualiza precios o promociones sin programar y aplica en segundos.', tab: isAdmin ? 'conocimiento' : 'resumen', tabLabel: isAdmin ? 'Base de Conocimiento' : 'Resumen' }
+          ]);
+
+    const topBarHtml =
+      '<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 p-2 px-3 rounded-3 mb-3 border" style="background:#f8fafc;">' +
+        '<div class="small">' +
+          '<div class="fw-bold text-dark">' + esc(org.nombre) + ' · <span class="text-success">' + esc(ind.label) + '</span></div>' +
+          '<div class="text-secondary" style="font-size:12px;">' +
+            (linkedWa ? ('WhatsApp Bot conectado: <strong class="font-monospace">+' + esc(linkedWa) + '</strong>') : 'Aún sin número de WhatsApp vinculado') +
+          '</div>' +
+        '</div>' +
+        '<div class="d-flex flex-wrap gap-2">' +
+          (waLink ? '<a href="' + waLink + '" target="_blank" rel="noopener" class="btn btn-success btn-sm fw-semibold"><i class="bi bi-whatsapp me-1"></i>Probar Bot</a>' : '') +
+          (videoUrl ? '<a href="' + esc(videoUrl) + '" target="_blank" rel="noopener" class="btn btn-danger btn-sm fw-semibold"><i class="bi bi-play-circle-fill me-1"></i>Video Recorrido (3 min)</a>' : '') +
+        '</div>' +
+      '</div>';
+
+    const stepsHtml =
+      '<div class="mb-3">' +
+        '<div class="fw-bold small mb-2"><i class="bi bi-rocket-takeoff-fill text-success me-1"></i>Pruebas rápidas recomendadas (5 minutos)</div>' +
+        '<div class="d-flex flex-column gap-2">' +
+          steps.map(function (st) {
+            return '<div class="p-2 px-3 rounded-3 border d-flex flex-wrap justify-content-between align-items-center gap-2 bg-white">' +
+              '<div class="small" style="flex:1;min-width:220px;">' +
+                '<div class="fw-bold text-dark"><span class="badge text-bg-success rounded-pill me-1">' + st.n + '</span>' + esc(st.title) + '</div>' +
+                '<div class="text-secondary" style="font-size:12px;">' + esc(st.text) + '</div>' +
+              '</div>' +
+              '<button type="button" class="btn btn-outline-dark btn-sm py-0 px-2 text-nowrap" data-guide-go="' + esc(st.tab) + '">' + esc(st.tabLabel) + ' <i class="bi bi-arrow-right-short"></i></button>' +
+            '</div>';
+          }).join('') +
+        '</div>' +
+      '</div>';
+
+    const renderCmdItem = function (item) {
+      return '<div class="col-md-6">' +
+        '<div class="p-2 rounded-3 border h-100 d-flex justify-content-between align-items-start gap-2" style="background:#f8fafc;">' +
+          '<div class="small">' +
+            '<div class="d-flex align-items-center gap-1">' +
+              '<code class="fw-bold text-success">' + esc(item.cmd) + '</code>' +
+              (item.zero ? '<span class="badge text-bg-light border text-secondary" style="font-size:10px;">0 tokens</span>' : '') +
+            '</div>' +
+            '<div class="text-secondary mt-1" style="font-size:11.5px;line-height:1.3;">' + esc(item.desc) + '</div>' +
+          '</div>' +
+          '<button type="button" class="btn btn-light border btn-sm py-0 px-1" data-guide-copy="' + esc(item.cmd) + '" title="Copiar comando"><i class="bi bi-clipboard"></i></button>' +
+        '</div>' +
+      '</div>';
+    };
+
+    const cmdsHtml =
+      '<div class="mb-3">' +
+        '<div class="fw-bold small mb-2"><i class="bi bi-terminal-fill text-primary me-1"></i>Comandos directos en WhatsApp (clic para copiar)</div>' +
+        '<div class="row g-2">' + commands.map(renderCmdItem).join('') + '</div>' +
+        (adminCommands.length
+          ? '<div class="small fw-semibold text-secondary mt-2 mb-1">Comandos solo para administradores:</div>' +
+            '<div class="row g-2">' + adminCommands.map(renderCmdItem).join('') + '</div>'
+          : '') +
+      '</div>';
+
+    const tipsHtml = isAdmin
+      ? '<div class="alert alert-warning py-2 px-3 small mb-0">' +
+          '<i class="bi bi-shield-exclamation me-1"></i><strong>Cuidado de sesión activa:</strong> si WhatsApp ya aparece <strong>En Línea</strong>, evita pulsar <em>Nuevo QR (Cerrar sesión)</em> o eliminar la API Key en <em>Conexión QR y Motor IA</em> salvo que vayas a vincular otro número.' +
+          (isCreator && !videoUrl ? '<div class="mt-1 text-secondary" style="font-size:11px;">Tip Creador: agrega <code>DEMO_VIDEO_URL: "https://youtu.be/..."</code> en <code>config.js</code> para mostrar automáticamente el botón del video recorrido aquí.</div>' : '') +
+        '</div>'
+      : '';
+
+    const shareLines = [
+      '📘 *Guía Rápida — ' + org.nombre + '*',
+      waLink ? ('🤖 Bot WhatsApp: https://wa.me/' + linkedWa) : '',
+      '🖥️ Panel Admin: ' + window.location.origin + '/login?org=' + encodeURIComponent(org.slug),
+      videoUrl ? ('🎥 Video recorrido: ' + videoUrl) : '',
+      '',
+      '*Comandos disponibles en WhatsApp:*'
+    ].concat(commands.map(function (c) {
+      return '• *' + c.cmd + '* — ' + c.desc;
+    })).filter(function (l) { return l !== ''; }).join('\n');
+
+    window.BotApp.openModal(
+      'Guía Rápida de Uso — ' + org.nombre,
+      topBarHtml + stepsHtml + cmdsHtml + tipsHtml,
+      '<button type="button" class="btn btn-outline-success btn-sm fw-semibold" id="btnGuideCopyShare"><i class="bi bi-whatsapp me-1"></i>Copiar resumen para WhatsApp</button>' +
+      '<button type="button" class="btn bn-btn-primary btn-sm" data-bs-dismiss="modal">Entendido</button>'
+    );
+
+    document.querySelectorAll('[data-guide-copy]').forEach(function (btn) {
+      btn.onclick = function () {
+        const val = btn.getAttribute('data-guide-copy');
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(val).then(function () {
+            window.BotApp.toast('Comando copiado: ' + val);
+          }).catch(function () {
+            window.BotApp.toast('Comando: ' + val);
+          });
+        } else {
+          window.BotApp.toast('Comando: ' + val);
+        }
+      };
+    });
+
+    document.querySelectorAll('[data-guide-go]').forEach(function (btn) {
+      btn.onclick = function () {
+        const targetTab = btn.getAttribute('data-guide-go');
+        window.BotApp.closeModal();
+        if (targetTab) {
+          adminTab = targetTab;
+          drawOrgShell($app);
+        }
+      };
+    });
+
+    const btnCopyShare = document.getElementById('btnGuideCopyShare');
+    if (btnCopyShare) {
+      btnCopyShare.onclick = function () {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(shareLines).then(function () {
+            window.BotApp.toast('Guía rápida copiada para pegar en WhatsApp.');
+          }).catch(function () {
+            window.BotApp.toast('No se pudo copiar automáticamente.');
+          });
+        }
+      };
+    }
+  }
+
   function drawOrgShell($app) {
     const org = orgData.organization;
     const sys = orgData.system;
@@ -416,8 +632,9 @@
           '</div>' +
           '<div class="d-flex align-items-center gap-2">' +
             statusBadge +
+            '<button type="button" class="btn btn-outline-primary btn-sm fw-semibold" id="btnOrgGuide" title="Guía Rápida y comandos de WhatsApp"><i class="bi bi-question-circle me-1"></i>Guía</button>' +
             '<a href="/o/' + esc(org.slug) + '" data-link class="btn btn-outline-success btn-sm"><i class="bi bi-box-arrow-up-right me-1"></i>Portal</a>' +
-            '<button class="btn btn-outline-secondary btn-sm" id="btnOrgRefresh"><i class="bi bi-arrow-clockwise"></i></button>' +
+            '<button class="btn btn-outline-secondary btn-sm" id="btnOrgRefresh" title="Actualizar panel"><i class="bi bi-arrow-clockwise"></i></button>' +
           '</div>' +
         '</div>' +
         '<div class="d-flex gap-1 overflow-x-auto pb-2 mb-3 border-bottom">' +
@@ -428,6 +645,10 @@
         '<div id="adminTabContent"></div>' +
       '</div>';
 
+    const btnGuide = document.getElementById('btnOrgGuide');
+    if (btnGuide) {
+      btnGuide.onclick = function () { openQuickGuideModal($app); };
+    }
     document.getElementById('btnOrgRefresh').onclick = function () {
       if (window.BotApi && window.BotApi.invalidateCache) window.BotApi.invalidateCache();
       renderOrgAdmin($app);
