@@ -83,6 +83,32 @@
   }
 
 
+
+  function buildPagerHtml(prefix, totalItems, currentPage, pageSize) {
+    if (totalItems <= pageSize) return '';
+    const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+    const safePage = Math.min(Math.max(1, currentPage), totalPages);
+    const startIdx = (safePage - 1) * pageSize + 1;
+    const endIdx = Math.min(totalItems, safePage * pageSize);
+    return (
+      '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3 pt-2 border-top small">' +
+        '<div class="text-secondary">Mostrando <strong>' + startIdx + '–' + endIdx + '</strong> de <strong>' + totalItems.toLocaleString() + '</strong></div>' +
+        '<div class="d-flex align-items-center gap-2">' +
+          '<select data-pg-size="' + esc(prefix) + '" class="form-select form-select-sm w-auto" title="Filas por página">' +
+            [25, 50, 100].map(function (n) {
+              return '<option value="' + n + '"' + (pageSize === n ? ' selected' : '') + '>' + n + ' / pág</option>';
+            }).join('') +
+          '</select>' +
+          '<div class="btn-group btn-group-sm">' +
+            '<button type="button" class="btn btn-outline-secondary" data-pg-nav="' + esc(prefix) + '" data-pg-to="' + (safePage - 1) + '"' + (safePage <= 1 ? ' disabled' : '') + '><i class="bi bi-chevron-left"></i> Anterior</button>' +
+            '<span class="btn btn-light border disabled text-dark fw-semibold">' + safePage + ' / ' + totalPages + '</span>' +
+            '<button type="button" class="btn btn-outline-secondary" data-pg-nav="' + esc(prefix) + '" data-pg-to="' + (safePage + 1) + '"' + (safePage >= totalPages ? ' disabled' : '') + '>Siguiente <i class="bi bi-chevron-right"></i></button>' +
+          '</div>' +
+        '</div>' +
+      '</div>'
+    );
+  }
+
   function paymentBadge(estado) {
     const s = String(estado || 'Pendiente');
     if (s === 'Aprobado') return '<span class="badge rounded-pill" style="background:#dcfce7;color:#166534;">Aprobado</span>';
@@ -916,6 +942,20 @@
       napShowRadius: true,
       napShowDemand: true,
       napShowLabels: true,
+      showNapMap: true,
+      showNapForm: false,
+      showNapTable: null, // null = auto (oculto si > 30 filas para evitar scroll infinito)
+      napPage: 1,
+      napPageSize: 25,
+      showCliTable: true,
+      cliPage: 1,
+      cliPageSize: 25,
+      showOntTable: true,
+      ontPage: 1,
+      ontPageSize: 25,
+      showPayTable: true,
+      payPage: 1,
+      payPageSize: 25,
       editingNap: null,
       napMapInstance: null,
       editingClient: null,
@@ -1536,6 +1576,12 @@
           '<button type="button" id="napBtnDlTpl" class="btn btn-outline-success btn-sm text-nowrap"><i class="bi bi-download me-1"></i>Plantilla CSV</button>' +
         '</div>' +
         '<div id="napImpPreview" class="small text-secondary py-2">Selecciona un archivo <code>.csv</code>, <code>.kml</code> o <code>.geojson</code> para previsualizar las cajas detectadas...</div>' +
+        (existingNaps.length > 0
+          ? '<div class="form-check small mt-2 p-2 rounded-3 bg-light border">' +
+              '<input class="form-check-input ms-0 me-2" type="checkbox" id="napImpReplaceAll" />' +
+              '<label class="form-check-label fw-semibold text-danger" for="napImpReplaceAll">Reemplazar base actual (eliminar las ' + existingNaps.length.toLocaleString() + ' cajas existentes antes de importar)</label>' +
+            '</div>'
+          : '') +
         '<div id="napImpProgressWrap" class="d-none mt-2">' +
           '<div class="small fw-semibold text-primary mb-1" id="napImpProgressLbl">Preparando lotes...</div>' +
           '<div class="progress" style="height:8px;"><div id="napImpProgressBar" class="progress-bar bg-success progress-bar-striped progress-bar-animated" style="width:0%"></div></div>' +
@@ -1604,6 +1650,13 @@
         let sumCreated = 0, sumUpdated = 0, sumSkipped = 0;
 
         try {
+          const replaceChk = document.getElementById('napImpReplaceAll');
+          if (replaceChk && replaceChk.checked && existingNaps.length > 0) {
+            progLbl.textContent = 'Vaciando base NAP anterior (' + existingNaps.length + ' cajas)...';
+            progBar.style.width = '5%';
+            runBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Limpiando base...';
+            await window.BotApi.post('org_isp_naps_clear', { org_id: orgId, scope: 'ALL' }, { useTenantShard: true });
+          }
           for (let b = 0; b < totalBatches; b++) {
             const start = b * CHUNK_SIZE;
             const chunk = parsedNaps.slice(start, start + CHUNK_SIZE);
@@ -1636,6 +1689,101 @@
           fileInp.disabled = false;
           runBtn.innerHTML = '<i class="bi bi-upload me-1"></i>Reintentar Importación';
           progLbl.innerHTML = '<span class="text-danger">Error en lote: ' + esc(e.message) + '</span>';
+          window.BotApp.toast('Error: ' + e.message);
+        }
+      };
+    }
+
+
+    function openClearNapsModal() {
+      const naps = (state.data && state.data.naps) || [];
+      if (!naps.length) {
+        window.BotApp.toast('No hay cajas NAP para eliminar.');
+        return;
+      }
+      const sectorCounts = {};
+      naps.forEach(function (n) {
+        const s = String(n.sector || '').trim();
+        if (s) sectorCounts[s] = (sectorCounts[s] || 0) + 1;
+      });
+      const sectors = Object.keys(sectorCounts).sort();
+      const preSector = (state.napSectorFilter && state.napSectorFilter !== 'TODOS' && sectorCounts[state.napSectorFilter])
+        ? state.napSectorFilter
+        : (sectors[0] || '');
+
+      const sectorOpts = sectors.map(function (s) {
+        return '<option value="' + esc(s) + '"' + (s === preSector ? ' selected' : '') + '>' + esc(s) + ' (' + sectorCounts[s] + ' cajas)</option>';
+      }).join('');
+
+      window.BotApp.openModal(
+        'Eliminar Base de Cajas NAP',
+        '<div class="alert alert-danger py-2 px-3 small mb-3">' +
+          '<i class="bi bi-exclamation-triangle-fill me-1"></i>Esta acción elimina registros de <code>NAPs_ISP</code> y actualiza de inmediato la cobertura en el bot WhatsApp.' +
+        '</div>' +
+        '<div class="mb-3 small">' +
+          '<label class="form-label fw-semibold mb-1">¿Qué deseas eliminar?</label>' +
+          '<div class="form-check mb-1">' +
+            '<input class="form-check-input" type="radio" name="clrNapScope" id="clrScopeAll" value="ALL"' + (state.napSectorFilter === 'TODOS' ? ' checked' : '') + ' />' +
+            '<label class="form-check-label fw-semibold" for="clrScopeAll">Eliminar TODAS las cajas NAP (' + naps.length.toLocaleString() + ' registros)</label>' +
+          '</div>' +
+          (sectors.length > 0
+            ? '<div class="form-check">' +
+                '<input class="form-check-input" type="radio" name="clrNapScope" id="clrScopeSec" value="SECTOR"' + (state.napSectorFilter !== 'TODOS' ? ' checked' : '') + ' />' +
+                '<label class="form-check-label fw-semibold" for="clrScopeSec">Eliminar solo un Sector / Distribuidor específico</label>' +
+              '</div>'
+            : '') +
+        '</div>' +
+        (sectors.length > 0
+          ? '<div class="mb-3 small ' + (state.napSectorFilter !== 'TODOS' ? '' : 'd-none') + '" id="clrNapSecWrap">' +
+              '<label class="form-label fw-semibold mb-1">Sector a eliminar</label>' +
+              '<select id="clrNapSecSel" class="form-select form-select-sm">' + sectorOpts + '</select>' +
+            '</div>'
+          : '') +
+        '<div class="small">' +
+          '<label class="form-label fw-semibold mb-1">Escribe <code>ELIMINAR</code> para confirmar *</label>' +
+          '<input id="clrNapConfirmInput" type="text" class="form-control form-control-sm font-monospace" placeholder="ELIMINAR" autocomplete="off" />' +
+        '</div>',
+        '<button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>' +
+        '<button type="button" class="btn btn-danger btn-sm fw-semibold" id="clrNapRunBtn" disabled><i class="bi bi-trash3-fill me-1"></i>Eliminar Cajas NAP</button>'
+      );
+
+      const scopeAll = document.getElementById('clrScopeAll');
+      const scopeSec = document.getElementById('clrScopeSec');
+      const secWrap = document.getElementById('clrNapSecWrap');
+      const confInp = document.getElementById('clrNapConfirmInput');
+      const runBtn = document.getElementById('clrNapRunBtn');
+
+      const syncScopeUi = function () {
+        if (secWrap) secWrap.classList.toggle('d-none', !(scopeSec && scopeSec.checked));
+      };
+      if (scopeAll) scopeAll.onchange = syncScopeUi;
+      if (scopeSec) scopeSec.onchange = syncScopeUi;
+
+      confInp.oninput = function () {
+        runBtn.disabled = confInp.value.trim().toUpperCase() !== 'ELIMINAR';
+      };
+
+      runBtn.onclick = async function () {
+        const isSector = Boolean(scopeSec && scopeSec.checked);
+        const sectorVal = isSector && document.getElementById('clrNapSecSel') ? document.getElementById('clrNapSecSel').value : '';
+        runBtn.disabled = true;
+        runBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Eliminando...';
+        try {
+          const r = await window.BotApi.post('org_isp_naps_clear', {
+            org_id: orgId,
+            scope: isSector ? 'SECTOR' : 'ALL',
+            sector: sectorVal
+          }, { useTenantShard: true });
+          window.BotApp.closeModal();
+          if (window.BotApi && window.BotApi.invalidateCache) window.BotApi.invalidateCache();
+          state.napSectorFilter = 'TODOS';
+          state.napPage = 1;
+          state.editingNap = null;
+          window.BotApp.toast(r.message);
+          await loadData({ expectSync: true, syncLabel: 'Sincronizando eliminación de NAPs con el bot WhatsApp...' });
+        } catch (e) {
+          runBtn.disabled = false;
+          runBtn.innerHTML = '<i class="bi bi-trash3-fill me-1"></i>Eliminar Cajas NAP';
           window.BotApp.toast('Error: ' + e.message);
         }
       };
@@ -1899,20 +2047,37 @@
         return true;
       });
 
-      const rows = filtered.map(function (c) {
-        return '<tr>' +
-          '<td class="small text-nowrap"><div class="fw-bold font-monospace">' + esc(c.contrato) + '</div><div class="text-secondary" style="font-size:11px;">' + esc(c.cedula_id || '-') + '</div></td>' +
-          '<td class="small"><div class="fw-semibold text-dark">' + esc(c.nombre) + '</div><div class="text-secondary font-monospace" style="font-size:11px;">' + esc(c.whatsapp || 'Sin WhatsApp') + '</div></td>' +
-          '<td class="small"><div>' + esc(c.plan) + '</div><div class="text-secondary" style="font-size:11px;">' + esc(c.sector_nodo || '-') + ' · Corte: ' + esc(c.dia_corte) + '</div></td>' +
-          '<td class="small">' + (c.ont_serie ? '<span class="badge text-bg-primary-subtle text-primary border border-primary-subtle font-monospace">' + esc(c.ont_serie) + '</span><div class="text-secondary" style="font-size:11px;">' + esc(c.ont_modelo || '') + '</div>' : '<span class="text-secondary" style="font-size:11px;">Sin ONT</span>') + '</td>' +
-          '<td class="small text-nowrap">' + clientBadge(c.estado_servicio) + '<div class="fw-bold mt-1 ' + (c.saldo_pendiente > 0 ? 'text-danger' : 'text-success') + '">' + esc(fmtMoney(c.saldo_pendiente, moneda)) + '</div></td>' +
-          '<td class="text-end text-nowrap"><div class="d-inline-flex gap-1">' +
-            '<button type="button" data-cli-edit="' + c.row_index + '" class="btn btn-outline-secondary btn-sm py-0 px-2">Editar</button>' +
-            (c.saldo_pendiente > 0 ? '<button type="button" data-cli-paid="' + c.row_index + '" class="btn btn-outline-success btn-sm py-0 px-2" title="Marcar al día (saldo $0)">Saldar</button>' : '') +
-            '<button type="button" data-cli-del="' + c.row_index + '" class="btn btn-outline-danger btn-sm py-0 px-2">Eliminar</button>' +
-          '</div></td>' +
-        '</tr>';
-      }).join('');
+      const cliTotalPages = Math.max(1, Math.ceil(filtered.length / state.cliPageSize));
+      if (state.cliPage > cliTotalPages) state.cliPage = cliTotalPages;
+      if (state.cliPage < 1) state.cliPage = 1;
+
+      let cliBodyHtml = '';
+      if (!state.showCliTable) {
+        cliBodyHtml = '<div class="py-3 text-center text-secondary small">Listado de abonados oculto (' + filtered.length + ' registros). Pulsa <strong>Ver listado</strong> para desplegarlo.</div>';
+      } else if (!filtered.length) {
+        cliBodyHtml = '<div class="py-4 text-center text-secondary small">No hay abonados registrados. Usa el formulario superior o pulsa "Cargar Datos Demo".</div>';
+      } else {
+        const cliStart = (state.cliPage - 1) * state.cliPageSize;
+        const rows = filtered.slice(cliStart, cliStart + state.cliPageSize).map(function (c) {
+          return '<tr>' +
+            '<td class="small text-nowrap"><div class="fw-bold font-monospace">' + esc(c.contrato) + '</div><div class="text-secondary" style="font-size:11px;">' + esc(c.cedula_id || '-') + '</div></td>' +
+            '<td class="small"><div class="fw-semibold text-dark">' + esc(c.nombre) + '</div><div class="text-secondary font-monospace" style="font-size:11px;">' + esc(c.whatsapp || 'Sin WhatsApp') + '</div></td>' +
+            '<td class="small"><div>' + esc(c.plan) + '</div><div class="text-secondary" style="font-size:11px;">' + esc(c.sector_nodo || '-') + ' · Corte: ' + esc(c.dia_corte) + '</div></td>' +
+            '<td class="small">' + (c.ont_serie ? '<span class="badge text-bg-primary-subtle text-primary border border-primary-subtle font-monospace">' + esc(c.ont_serie) + '</span><div class="text-secondary" style="font-size:11px;">' + esc(c.ont_modelo || '') + '</div>' : '<span class="text-secondary" style="font-size:11px;">Sin ONT</span>') + '</td>' +
+            '<td class="small text-nowrap">' + clientBadge(c.estado_servicio) + '<div class="fw-bold mt-1 ' + (c.saldo_pendiente > 0 ? 'text-danger' : 'text-success') + '">' + esc(fmtMoney(c.saldo_pendiente, moneda)) + '</div></td>' +
+            '<td class="text-end text-nowrap"><div class="d-inline-flex gap-1">' +
+              '<button type="button" data-cli-edit="' + c.row_index + '" class="btn btn-outline-secondary btn-sm py-0 px-2">Editar</button>' +
+              (c.saldo_pendiente > 0 ? '<button type="button" data-cli-paid="' + c.row_index + '" class="btn btn-outline-success btn-sm py-0 px-2" title="Marcar al día (saldo $0)">Saldar</button>' : '') +
+              '<button type="button" data-cli-del="' + c.row_index + '" class="btn btn-outline-danger btn-sm py-0 px-2">Eliminar</button>' +
+            '</div></td>' +
+          '</tr>';
+        }).join('');
+        cliBodyHtml =
+          '<div class="table-responsive"><table class="table table-hover align-middle mb-0">' +
+            '<thead class="small text-secondary"><tr><th>Contrato / ID</th><th>Abonado</th><th>Plan / Sector</th><th>Equipo ONT</th><th>Estado / Saldo</th><th class="text-end">Acciones</th></tr></thead>' +
+            '<tbody>' + rows + '</tbody></table></div>' +
+          buildPagerHtml('cli', filtered.length, state.cliPage, state.cliPageSize);
+      }
 
       const tableHtml =
         '<div class="bn-card p-3">' +
@@ -1924,14 +2089,11 @@
               '<option value="MORA"' + (state.clientStatus === 'MORA' ? ' selected' : '') + '>Con saldo / Mora</option>' +
               '<option value="SUSPENDIDO"' + (state.clientStatus === 'SUSPENDIDO' ? ' selected' : '') + '>Suspendidos</option>' +
             '</select>' +
+            '<button id="ispCliToggleTable" type="button" class="btn btn-outline-secondary btn-sm text-nowrap"><i class="bi ' + (state.showCliTable ? 'bi-eye-slash' : 'bi-eye') + ' me-1"></i>' + (state.showCliTable ? 'Ocultar' : 'Ver listado (' + filtered.length + ')') + '</button>' +
             '<button id="ispCliBtnImport" type="button" class="btn btn-outline-primary btn-sm fw-semibold text-nowrap"><i class="bi bi-file-earmark-spreadsheet me-1"></i>Importar CSV</button>' +
             '<button id="ispCliBtnExport" type="button" class="btn btn-outline-secondary btn-sm text-nowrap"><i class="bi bi-download me-1"></i>CSV</button>' +
           '</div>' +
-          (!filtered.length
-            ? '<div class="py-4 text-center text-secondary small">No hay abonados registrados. Usa el formulario superior o pulsa "Cargar Datos Demo".</div>'
-            : '<div class="table-responsive"><table class="table table-hover align-middle mb-0">' +
-                '<thead class="small text-secondary"><tr><th>Contrato / ID</th><th>Abonado</th><th>Plan / Sector</th><th>Equipo ONT</th><th>Estado / Saldo</th><th class="text-end">Acciones</th></tr></thead>' +
-                '<tbody>' + rows + '</tbody></table></div>') +
+          cliBodyHtml +
         '</div>';
 
       return formHtml + tableHtml;
@@ -1981,25 +2143,42 @@
         return true;
       });
 
-      const rows = filtered.map(function (p) {
-        const isPend = p.estado === 'Pendiente';
-        const dupHtml = Array.isArray(p.duplicate_ref_ids) && p.duplicate_ref_ids.length
-          ? '<div class="mt-1"><span class="badge text-bg-danger" title="Referencia repetida en: ' + esc(p.duplicate_ref_ids.join(', ')) + '"><i class="bi bi-exclamation-triangle-fill me-1"></i>Ref. repetida</span></div>'
-          : '';
-        return '<tr>' +
-          '<td class="small text-nowrap"><div class="fw-bold font-monospace text-dark">' + esc(p.pago_id) + '</div><div class="text-secondary" style="font-size:11px;">' + esc(p.fecha) + '</div></td>' +
-          '<td class="small"><div class="fw-semibold text-dark">' + esc(p.nombre) + '</div><div class="text-secondary font-monospace" style="font-size:11px;">' + esc(p.contrato || 'Sin contrato') + ' · ' + esc(p.whatsapp || '-') + '</div></td>' +
-          '<td class="small fw-bold text-success text-nowrap">' + esc(fmtMoney(p.monto, moneda)) + '</td>' +
-          '<td class="small"><div>' + esc(p.referencia || 'Sin referencia') + '</div>' + dupHtml + (p.has_proof ? '<button type="button" data-pay-proof="' + p.row_index + '" class="btn btn-link btn-sm p-0 text-decoration-none fw-semibold"><i class="bi bi-image me-1"></i>Ver comprobante</button>' : '<span class="text-secondary" style="font-size:11px;">Sin foto adjunta</span>') + '</td>' +
-          '<td class="small">' + paymentBadge(p.estado) + (p.nota_revision ? '<div class="text-secondary mt-1" style="font-size:11px;">' + esc(p.nota_revision) + '</div>' : '') + '</td>' +
-          '<td class="text-end text-nowrap"><div class="d-inline-flex gap-1">' +
-            (isPend
-              ? '<button type="button" data-pay-act="Aprobado" data-pay-row="' + p.row_index + '" class="btn btn-success btn-sm py-0 px-2 fw-semibold"><i class="bi bi-check-lg me-1"></i>Aprobar</button>' +
-                '<button type="button" data-pay-act="Rechazado" data-pay-row="' + p.row_index + '" class="btn btn-outline-danger btn-sm py-0 px-2" title="Rechazar"><i class="bi bi-x-lg"></i></button>'
-              : (p.whatsapp ? '<a href="' + buildWaLink(p.whatsapp, 'Hola ' + p.nombre + ', tu pago ' + p.pago_id + ' (' + fmtMoney(p.monto, moneda) + ') figura en estado: ' + p.estado + '.') + '" target="_blank" class="btn btn-outline-success btn-sm py-0 px-2"><i class="bi bi-whatsapp"></i></a>' : '<span class="text-secondary small">—</span>')) +
-          '</div></td>' +
-        '</tr>';
-      }).join('');
+      const payTotalPages = Math.max(1, Math.ceil(filtered.length / state.payPageSize));
+      if (state.payPage > payTotalPages) state.payPage = payTotalPages;
+      if (state.payPage < 1) state.payPage = 1;
+
+      let payBodyHtml = '';
+      if (!state.showPayTable) {
+        payBodyHtml = '<div class="py-3 text-center text-secondary small">Historial de comprobantes oculto (' + filtered.length + ' registros). Pulsa <strong>Ver listado</strong> para desplegarlo.</div>';
+      } else if (!filtered.length) {
+        payBodyHtml = '<div class="py-4 text-center text-secondary small">Aún no hay comprobantes registrados. Los abonados pueden enviar su comprobante por WhatsApp escribiendo <strong>/pagar</strong>.</div>';
+      } else {
+        const payStart = (state.payPage - 1) * state.payPageSize;
+        const rows = filtered.slice(payStart, payStart + state.payPageSize).map(function (p) {
+          const isPend = p.estado === 'Pendiente';
+          const dupHtml = Array.isArray(p.duplicate_ref_ids) && p.duplicate_ref_ids.length
+            ? '<div class="mt-1"><span class="badge text-bg-danger" title="Referencia repetida en: ' + esc(p.duplicate_ref_ids.join(', ')) + '"><i class="bi bi-exclamation-triangle-fill me-1"></i>Ref. repetida</span></div>'
+            : '';
+          return '<tr>' +
+            '<td class="small text-nowrap"><div class="fw-bold font-monospace text-dark">' + esc(p.pago_id) + '</div><div class="text-secondary" style="font-size:11px;">' + esc(p.fecha) + '</div></td>' +
+            '<td class="small"><div class="fw-semibold text-dark">' + esc(p.nombre) + '</div><div class="text-secondary font-monospace" style="font-size:11px;">' + esc(p.contrato || 'Sin contrato') + ' · ' + esc(p.whatsapp || '-') + '</div></td>' +
+            '<td class="small fw-bold text-success text-nowrap">' + esc(fmtMoney(p.monto, moneda)) + '</td>' +
+            '<td class="small"><div>' + esc(p.referencia || 'Sin referencia') + '</div>' + dupHtml + (p.has_proof ? '<button type="button" data-pay-proof="' + p.row_index + '" class="btn btn-link btn-sm p-0 text-decoration-none fw-semibold"><i class="bi bi-image me-1"></i>Ver comprobante</button>' : '<span class="text-secondary" style="font-size:11px;">Sin foto adjunta</span>') + '</td>' +
+            '<td class="small">' + paymentBadge(p.estado) + (p.nota_revision ? '<div class="text-secondary mt-1" style="font-size:11px;">' + esc(p.nota_revision) + '</div>' : '') + '</td>' +
+            '<td class="text-end text-nowrap"><div class="d-inline-flex gap-1">' +
+              (isPend
+                ? '<button type="button" data-pay-act="Aprobado" data-pay-row="' + p.row_index + '" class="btn btn-success btn-sm py-0 px-2 fw-semibold"><i class="bi bi-check-lg me-1"></i>Aprobar</button>' +
+                  '<button type="button" data-pay-act="Rechazado" data-pay-row="' + p.row_index + '" class="btn btn-outline-danger btn-sm py-0 px-2" title="Rechazar"><i class="bi bi-x-lg"></i></button>'
+                : (p.whatsapp ? '<a href="' + buildWaLink(p.whatsapp, 'Hola ' + p.nombre + ', tu pago ' + p.pago_id + ' (' + fmtMoney(p.monto, moneda) + ') figura en estado: ' + p.estado + '.') + '" target="_blank" class="btn btn-outline-success btn-sm py-0 px-2"><i class="bi bi-whatsapp"></i></a>' : '<span class="text-secondary small">—</span>')) +
+            '</div></td>' +
+          '</tr>';
+        }).join('');
+        payBodyHtml =
+          '<div class="table-responsive"><table class="table table-hover align-middle mb-0">' +
+            '<thead class="small text-secondary"><tr><th>Pago / Fecha</th><th>Abonado</th><th>Monto</th><th>Referencia / Foto</th><th>Estado</th><th class="text-end">Acciones</th></tr></thead>' +
+            '<tbody>' + rows + '</tbody></table></div>' +
+          buildPagerHtml('pay', filtered.length, state.payPage, state.payPageSize);
+      }
 
       const tableCard =
         '<div class="bn-card p-3">' +
@@ -2011,13 +2190,10 @@
               '<option value="Aprobado"' + (state.payStatus === 'Aprobado' ? ' selected' : '') + '>Aprobados</option>' +
               '<option value="Rechazado"' + (state.payStatus === 'Rechazado' ? ' selected' : '') + '>Rechazados</option>' +
             '</select>' +
+            '<button id="ispPayToggleTable" type="button" class="btn btn-outline-secondary btn-sm text-nowrap"><i class="bi ' + (state.showPayTable ? 'bi-eye-slash' : 'bi-eye') + ' me-1"></i>' + (state.showPayTable ? 'Ocultar' : 'Ver listado (' + filtered.length + ')') + '</button>' +
             '<button id="ispPayCsv" type="button" class="btn btn-outline-secondary btn-sm"><i class="bi bi-download me-1"></i>CSV</button>' +
           '</div>' +
-          (!filtered.length
-            ? '<div class="py-4 text-center text-secondary small">Aún no hay comprobantes registrados. Los abonados pueden enviar su comprobante por WhatsApp escribiendo <strong>/pagar</strong>.</div>'
-            : '<div class="table-responsive"><table class="table table-hover align-middle mb-0">' +
-                '<thead class="small text-secondary"><tr><th>Pago / Fecha</th><th>Abonado</th><th>Monto</th><th>Referencia / Foto</th><th>Estado</th><th class="text-end">Acciones</th></tr></thead>' +
-                '<tbody>' + rows + '</tbody></table></div>') +
+          payBodyHtml +
         '</div>';
 
       return manualForm + tableCard;
@@ -2179,6 +2355,12 @@
         ? Math.round((st.naps_puertos_ocupados / st.naps_puertos_totales) * 100)
         : 0;
 
+      // Renderizado condicional: si hay >30 NAPs y el usuario no la abrió ni buscó, la tabla arranca plegada (0 nodos <tr> en DOM)
+      const isFormOpen = Boolean(ed.row_index) || state.showNapForm || naps.length === 0;
+      const isTableOpen = state.showNapTable !== null
+        ? state.showNapTable
+        : (naps.length <= 30 || state.napSearch.trim().length > 0);
+
       const summaryStrip =
         '<div class="row g-2 mb-3">' +
           '<div class="col-6 col-md-3"><div class="bn-card p-3 h-100">' +
@@ -2215,45 +2397,42 @@
           return '<option value="' + esc(s) + '"' + (state.napSectorFilter === s ? ' selected' : '') + '>' + esc(s) + ' (' + napSectorSet[s] + ')</option>';
         }).join('');
 
-      // Mapa GIS interactivo (Semáforo NAP + Etiquetas + Radios + Radar Demanda)
+      // Mapa GIS interactivo (con renderizado condicional para mostrar/ocultar)
       const mapCard =
         '<div class="bn-card p-3 mb-3">' +
-          '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">' +
+          '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2' + (state.showNapMap ? ' mb-2' : '') + '">' +
             '<div class="d-flex flex-wrap align-items-center gap-2 small">' +
               '<span class="fw-bold"><i class="bi bi-map-fill text-success me-1"></i>Mapa Comercial y Técnico de Cajas NAP</span>' +
-              '<span class="badge rounded-pill" style="background:#dcfce7;color:#166534;">● &lt;70% Vender</span>' +
-              '<span class="badge rounded-pill" style="background:#fef3c7;color:#92400e;">● 70–99% Alerta</span>' +
-              '<span class="badge rounded-pill" style="background:#fee2e2;color:#991b1b;">● 100% Saturada</span>' +
-              '<span class="badge rounded-pill" style="background:#ede9fe;color:#5b21b6;">◆ Demanda / Proyecto</span>' +
-              '<span id="napLabelHint" class="badge text-bg-light border text-secondary d-none" style="font-size:11px;"></span>' +
+              (state.showNapMap
+                ? '<span class="badge rounded-pill" style="background:#dcfce7;color:#166534;">● &lt;70% Vender</span>' +
+                  '<span class="badge rounded-pill" style="background:#fef3c7;color:#92400e;">● 70–99% Alerta</span>' +
+                  '<span class="badge rounded-pill" style="background:#fee2e2;color:#991b1b;">● 100% Saturada</span>' +
+                  '<span class="badge rounded-pill" style="background:#ede9fe;color:#5b21b6;">◆ Demanda / Proyecto</span>' +
+                  '<span id="napLabelHint" class="badge text-bg-light border text-secondary d-none" style="font-size:11px;"></span>'
+                : '<span class="text-secondary">Vista oculta para mayor velocidad</span>') +
             '</div>' +
             '<div class="d-flex flex-wrap align-items-center gap-2">' +
-              (napSectorList.length > 1 ? '<select id="napMapSectorSel" class="form-select form-select-sm w-auto" style="max-width:200px;">' + napSectorOpts + '</select>' : '') +
-              '<div class="form-check form-check-inline small mb-0"><input class="form-check-input" type="checkbox" id="napToggleLbl"' + (state.napShowLabels ? ' checked' : '') + ' /><label class="form-check-label fw-semibold" for="napToggleLbl">Etiquetas</label></div>' +
-              '<div class="form-check form-check-inline small mb-0"><input class="form-check-input" type="checkbox" id="napToggleRad"' + (state.napShowRadius ? ' checked' : '') + ' /><label class="form-check-label" for="napToggleRad">Radios</label></div>' +
-              '<div class="form-check form-check-inline small mb-0"><input class="form-check-input" type="checkbox" id="napToggleDem"' + (state.napShowDemand ? ' checked' : '') + ' /><label class="form-check-label" for="napToggleDem">Demanda</label></div>' +
-              '<div class="btn-group btn-group-sm">' +
-                '<button type="button" class="btn ' + (state.napBasemap === 'streets' ? 'btn-dark' : 'btn-outline-secondary') + '" id="napMapStreets">Calles</button>' +
-                '<button type="button" class="btn ' + (state.napBasemap === 'satellite' ? 'btn-dark' : 'btn-outline-secondary') + '" id="napMapSat">Satélite</button>' +
-              '</div>' +
+              (state.showNapMap && napSectorList.length > 1 ? '<select id="napMapSectorSel" class="form-select form-select-sm w-auto" style="max-width:200px;">' + napSectorOpts + '</select>' : '') +
+              (state.showNapMap
+                ? '<div class="form-check form-check-inline small mb-0"><input class="form-check-input" type="checkbox" id="napToggleLbl"' + (state.napShowLabels ? ' checked' : '') + ' /><label class="form-check-label fw-semibold" for="napToggleLbl">Etiquetas</label></div>' +
+                  '<div class="form-check form-check-inline small mb-0"><input class="form-check-input" type="checkbox" id="napToggleRad"' + (state.napShowRadius ? ' checked' : '') + ' /><label class="form-check-label" for="napToggleRad">Radios</label></div>' +
+                  '<div class="form-check form-check-inline small mb-0"><input class="form-check-input" type="checkbox" id="napToggleDem"' + (state.napShowDemand ? ' checked' : '') + ' /><label class="form-check-label" for="napToggleDem">Demanda</label></div>' +
+                  '<div class="btn-group btn-group-sm">' +
+                    '<button type="button" class="btn ' + (state.napBasemap === 'streets' ? 'btn-dark' : 'btn-outline-secondary') + '" id="napMapStreets">Calles</button>' +
+                    '<button type="button" class="btn ' + (state.napBasemap === 'satellite' ? 'btn-dark' : 'btn-outline-secondary') + '" id="napMapSat">Satélite</button>' +
+                  '</div>'
+                : '') +
+              '<button type="button" id="napBtnToggleMap" class="btn btn-outline-secondary btn-sm text-nowrap">' +
+                '<i class="bi ' + (state.showNapMap ? 'bi-eye-slash' : 'bi-eye') + ' me-1"></i>' + (state.showNapMap ? 'Ocultar mapa' : 'Mostrar mapa') +
+              '</button>' +
             '</div>' +
           '</div>' +
-          '<div id="ispNapMap" style="height:400px;width:100%;border-radius:12px;background:#e2e8f0;z-index:1;"></div>' +
+          (state.showNapMap ? '<div id="ispNapMap" style="height:400px;width:100%;border-radius:12px;background:#e2e8f0;z-index:1;"></div>' : '') +
         '</div>';
 
-      // Formulario CRUD + botones de importación GIS (CSV/KML/GeoJSON)
-      const formCard =
-        '<div class="bn-card p-3 mb-3">' +
-          '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">' +
-            '<div class="fw-bold small">' + (ed.row_index ? '<i class="bi bi-pencil-square text-primary me-1"></i>Editar Caja ' + esc(ed.codigo_nap) : '<i class="bi bi-plus-circle-fill text-success me-1"></i>Registrar / Actualizar Caja NAP') + '</div>' +
-            '<div class="d-flex flex-wrap gap-1">' +
-              (naps.length === 0 ? '<button type="button" id="napBtnSeedDemo" class="btn btn-outline-success btn-sm fw-semibold"><i class="bi bi-magic me-1"></i>Cargar NAPs Demo</button>' : '') +
-              '<button type="button" id="napBtnImport" class="btn btn-outline-primary btn-sm fw-semibold"><i class="bi bi-geo-alt me-1"></i>Importar CSV / KML / GeoJSON</button>' +
-              (naps.length > 0 ? '<button type="button" id="napBtnRecalc" class="btn btn-outline-dark btn-sm" title="Actualiza ocupación cruzando Clientes_ISP"><i class="bi bi-arrow-repeat me-1"></i>Recalcular Uso</button>' : '') +
-              (naps.length > 0 ? '<button type="button" id="napBtnExpGeo" class="btn btn-outline-secondary btn-sm" title="Descargar GeoJSON para QGIS"><i class="bi bi-download me-1"></i>GeoJSON</button>' : '') +
-            '</div>' +
-          '</div>' +
-          '<div class="row g-2 small">' +
+      // Barra de gestión de Base NAP + Formulario colapsable (renderizado condicional)
+      const formBody = isFormOpen
+        ? '<div class="row g-2 small mt-2 pt-2 border-top">' +
             '<div class="col-md-2"><label class="form-label fw-semibold mb-1">Código NAP *</label><input id="napCod" class="form-control form-control-sm font-monospace" value="' + esc(ed.codigo_nap) + '" placeholder="NAP-04" /></div>' +
             '<div class="col-md-3"><label class="form-label fw-semibold mb-1">Sector / Barrio</label><input id="napSec" class="form-control form-control-sm" value="' + esc(ed.sector) + '" placeholder="Centro / Av. Amazonas" /></div>' +
             '<div class="col-md-2"><label class="form-label fw-semibold mb-1">OLT / Troncal</label><input id="napTronc" class="form-control form-control-sm" value="' + esc(ed.troncal) + '" placeholder="OLT-01 / PON-1" /></div>' +
@@ -2272,10 +2451,30 @@
           '<div class="mt-2 d-flex gap-2 justify-content-end">' +
             (ed.row_index ? '<button id="napBtnCancel" type="button" class="btn btn-outline-secondary btn-sm">Cancelar</button>' : '') +
             '<button id="napBtnSave" type="button" class="btn bn-btn-primary btn-sm fw-semibold">' + (ed.row_index ? 'Guardar Cambios' : '+ Guardar Caja NAP') + '</button>' +
+          '</div>'
+        : '';
+
+      const formCard =
+        '<div class="bn-card p-3 mb-3">' +
+          '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2">' +
+            '<div class="fw-bold small">' + (ed.row_index ? '<i class="bi bi-pencil-square text-primary me-1"></i>Editar Caja ' + esc(ed.codigo_nap) : '<i class="bi bi-database-gear text-success me-1"></i>Gestión de Base Geográfica NAP') + '</div>' +
+            '<div class="d-flex flex-wrap gap-1">' +
+              (!ed.row_index
+                ? '<button type="button" id="napBtnToggleForm" class="btn ' + (isFormOpen ? 'btn-secondary' : 'btn-outline-success') + ' btn-sm fw-semibold">' +
+                    '<i class="bi ' + (isFormOpen ? 'bi-chevron-up' : 'bi-plus-lg') + ' me-1"></i>' + (isFormOpen ? 'Ocultar formulario' : 'Nueva Caja NAP') +
+                  '</button>'
+                : '') +
+              (naps.length === 0 ? '<button type="button" id="napBtnSeedDemo" class="btn btn-outline-success btn-sm fw-semibold"><i class="bi bi-magic me-1"></i>Cargar NAPs Demo</button>' : '') +
+              '<button type="button" id="napBtnImport" class="btn btn-outline-primary btn-sm fw-semibold"><i class="bi bi-geo-alt me-1"></i>Importar CSV / KML / GeoJSON</button>' +
+              (naps.length > 0 ? '<button type="button" id="napBtnRecalc" class="btn btn-outline-dark btn-sm" title="Actualiza ocupación cruzando Clientes_ISP"><i class="bi bi-arrow-repeat me-1"></i>Recalcular Uso</button>' : '') +
+              (naps.length > 0 ? '<button type="button" id="napBtnExpGeo" class="btn btn-outline-secondary btn-sm" title="Descargar GeoJSON para QGIS"><i class="bi bi-download me-1"></i>GeoJSON</button>' : '') +
+              (naps.length > 0 ? '<button type="button" id="napBtnClearAll" class="btn btn-outline-danger btn-sm fw-semibold" title="Vaciar base NAP completa o eliminar un sector"><i class="bi bi-trash3 me-1"></i>Vaciar NAPs</button>' : '') +
+            '</div>' +
           '</div>' +
+          formBody +
         '</div>';
 
-      // Tabla de Cajas NAP con filtro por oportunidad comercial
+      // Tabla de Cajas NAP con renderizado condicional + paginación (25/50/100 por página)
       const q = state.napSearch.trim().toLowerCase();
       const filteredNaps = naps.filter(function (n) {
         if (state.napSectorFilter !== 'TODOS' && String(n.sector || '').trim() !== state.napSectorFilter) return false;
@@ -2287,23 +2486,46 @@
         return true;
       });
 
-      const napRows = filteredNaps.map(function (n) {
-        const barColor = napColorFor(n.semaforo);
-        return '<tr>' +
-          '<td class="small text-nowrap"><div class="fw-bold font-monospace text-dark">' + esc(n.codigo_nap) + '</div><div class="text-secondary" style="font-size:11px;">' + esc(n.troncal || '-') + '</div></td>' +
-          '<td class="small"><div class="fw-semibold">' + esc(n.sector) + '</div><div class="text-secondary font-monospace" style="font-size:11px;">' + (n.latitud != null ? (n.latitud + ', ' + n.longitud) : '-') + ' · r=' + n.radio_cobertura_m + 'm</div></td>' +
-          '<td class="small" style="min-width:155px;">' +
-            '<div class="d-flex justify-content-between mb-1"><span><strong>' + n.puertos_ocupados + '/' + n.puertos_totales + '</strong></span><span class="text-success fw-semibold">' + n.puertos_libres + ' libres</span></div>' +
-            '<div class="progress" style="height:6px;"><div class="progress-bar" style="width:' + n.porcentaje_uso + '%;background:' + barColor + ';"></div></div>' +
-          '</td>' +
-          '<td class="small text-nowrap">' + napBadge(n) + '</td>' +
-          '<td class="text-end text-nowrap"><div class="d-inline-flex gap-1">' +
-            '<button type="button" data-nap-fly="' + esc(n.codigo_nap) + '" class="btn btn-outline-success btn-sm py-0 px-2" title="Ubicar en mapa"><i class="bi bi-crosshair"></i></button>' +
-            '<button type="button" data-nap-edit="' + n.row_index + '" class="btn btn-outline-secondary btn-sm py-0 px-2">Editar</button>' +
-            '<button type="button" data-nap-del="' + n.row_index + '" class="btn btn-outline-danger btn-sm py-0 px-2">Eliminar</button>' +
-          '</div></td>' +
-        '</tr>';
-      }).join('');
+      const napTotalPages = Math.max(1, Math.ceil(filteredNaps.length / state.napPageSize));
+      if (state.napPage > napTotalPages) state.napPage = napTotalPages;
+      if (state.napPage < 1) state.napPage = 1;
+
+      let napTableBodyHtml = '';
+      if (!isTableOpen) {
+        napTableBodyHtml =
+          '<div class="py-3 px-2 rounded-3 bg-light border d-flex flex-wrap justify-content-between align-items-center gap-2 small">' +
+            '<div class="text-secondary"><i class="bi bi-lightning-charge-fill text-success me-1"></i>Listado de <strong>' + filteredNaps.length.toLocaleString() + ' cajas NAP</strong> oculto para mantener la pantalla rápida y acceder directo al Radar de Demanda.</div>' +
+            '<button type="button" id="napBtnExpandTableInline" class="btn btn-outline-dark btn-sm fw-semibold"><i class="bi bi-table me-1"></i>Mostrar tabla paginada (' + filteredNaps.length.toLocaleString() + ')</button>' +
+          '</div>';
+      } else if (!filteredNaps.length) {
+        napTableBodyHtml = '<div class="py-4 text-center text-secondary small">Aún no hay cajas NAP que coincidan con este filtro. Pulsa <strong>Importar CSV / KML / GeoJSON</strong> o <strong>Cargar NAPs Demo</strong>.</div>';
+      } else {
+        const startI = (state.napPage - 1) * state.napPageSize;
+        const pageSlice = filteredNaps.slice(startI, startI + state.napPageSize);
+        const napRows = pageSlice.map(function (n) {
+          const barColor = napColorFor(n.semaforo);
+          return '<tr>' +
+            '<td class="small text-nowrap"><div class="fw-bold font-monospace text-dark">' + esc(n.codigo_nap) + '</div><div class="text-secondary" style="font-size:11px;">' + esc(n.troncal || '-') + '</div></td>' +
+            '<td class="small"><div class="fw-semibold">' + esc(n.sector) + '</div><div class="text-secondary font-monospace" style="font-size:11px;">' + (n.latitud != null ? (n.latitud + ', ' + n.longitud) : '-') + ' · r=' + n.radio_cobertura_m + 'm</div></td>' +
+            '<td class="small" style="min-width:155px;">' +
+              '<div class="d-flex justify-content-between mb-1"><span><strong>' + n.puertos_ocupados + '/' + n.puertos_totales + '</strong></span><span class="text-success fw-semibold">' + n.puertos_libres + ' libres</span></div>' +
+              '<div class="progress" style="height:6px;"><div class="progress-bar" style="width:' + n.porcentaje_uso + '%;background:' + barColor + ';"></div></div>' +
+            '</td>' +
+            '<td class="small text-nowrap">' + napBadge(n) + '</td>' +
+            '<td class="text-end text-nowrap"><div class="d-inline-flex gap-1">' +
+              '<button type="button" data-nap-fly="' + esc(n.codigo_nap) + '" class="btn btn-outline-success btn-sm py-0 px-2" title="Ubicar en mapa"><i class="bi bi-crosshair"></i></button>' +
+              '<button type="button" data-nap-edit="' + n.row_index + '" class="btn btn-outline-secondary btn-sm py-0 px-2">Editar</button>' +
+              '<button type="button" data-nap-del="' + n.row_index + '" class="btn btn-outline-danger btn-sm py-0 px-2">Eliminar</button>' +
+            '</div></td>' +
+          '</tr>';
+        }).join('');
+
+        napTableBodyHtml =
+          '<div class="table-responsive"><table class="table table-hover align-middle mb-0">' +
+            '<thead class="small text-secondary"><tr><th>NAP / Troncal</th><th>Sector / GPS</th><th>Ocupación de Puertos</th><th>Semáforo</th><th class="text-end">Acciones</th></tr></thead>' +
+            '<tbody>' + napRows + '</tbody></table></div>' +
+          buildPagerHtml('nap', filteredNaps.length, state.napPage, state.napPageSize);
+      }
 
       const napsTableCard =
         '<div class="bn-card p-3 mb-3">' +
@@ -2316,13 +2538,12 @@
               '<option value="rojo"' + (state.napFilter === 'rojo' ? ' selected' : '') + '>🔴 Saturadas (100%)</option>' +
               '<option value="gris"' + (state.napFilter === 'gris' ? ' selected' : '') + '>⚪ Mantenimiento / Proyectada</option>' +
             '</select>' +
+            '<button id="napBtnToggleTable" type="button" class="btn ' + (isTableOpen ? 'btn-outline-secondary' : 'btn-dark') + ' btn-sm fw-semibold text-nowrap">' +
+              '<i class="bi ' + (isTableOpen ? 'bi-eye-slash' : 'bi-eye') + ' me-1"></i>' + (isTableOpen ? 'Ocultar listado' : 'Ver listado (' + filteredNaps.length + ')') +
+            '</button>' +
             '<button id="napBtnExpCsv" type="button" class="btn btn-outline-secondary btn-sm"><i class="bi bi-download me-1"></i>CSV</button>' +
           '</div>' +
-          (!filteredNaps.length
-            ? '<div class="py-4 text-center text-secondary small">Aún no hay cajas NAP registradas. Pulsa <strong>Importar CSV / KML / GeoJSON</strong> o <strong>Cargar NAPs Demo</strong> para visualizar el mapa semáforo.</div>'
-            : '<div class="table-responsive"><table class="table table-hover align-middle mb-0">' +
-                '<thead class="small text-secondary"><tr><th>NAP / Troncal</th><th>Sector / GPS</th><th>Ocupación de Puertos</th><th>Semáforo</th><th class="text-end">Acciones</th></tr></thead>' +
-                '<tbody>' + napRows + '</tbody></table></div>') +
+          napTableBodyHtml +
         '</div>';
 
       // Tabla Radar de Demanda y Proyectos (Demanda_NAP)
@@ -2571,19 +2792,36 @@
         return true;
       });
 
-      const rows = filtered.map(function (o) {
-        return '<tr>' +
-          '<td class="small text-nowrap"><div class="fw-bold font-monospace text-dark">' + esc(o.serie) + '</div>' + (o.mac ? '<div class="text-secondary font-monospace" style="font-size:11px;">' + esc(o.mac) + '</div>' : '') + '</td>' +
-          '<td class="small"><div class="fw-semibold">' + esc(o.marca || '-') + '</div><div class="text-secondary" style="font-size:12px;">' + esc(o.modelo || '-') + '</div></td>' +
-          '<td class="small">' + ontBadge(o.estado) + '<div class="text-secondary mt-1" style="font-size:11px;">' + esc(o.fecha_actualizacion || o.fecha_ingreso) + '</div></td>' +
-          '<td class="small">' + (o.nombre_cliente || o.contrato_cliente ? '<div class="fw-semibold">' + esc(o.nombre_cliente || '-') + '</div><div class="text-secondary font-monospace" style="font-size:11px;">' + esc(o.contrato_cliente || '') + (o.ticket_id ? ' · ' + esc(o.ticket_id) : '') + '</div>' : '<span class="text-secondary">—</span>') + '</td>' +
-          '<td class="small">' + esc(o.tecnico_asignado || 'Bodega') + '</td>' +
-          '<td class="text-end text-nowrap"><div class="d-inline-flex gap-1">' +
-            '<button type="button" data-ont-edit="' + o.row_index + '" class="btn btn-outline-secondary btn-sm py-0 px-2">Editar</button>' +
-            '<button type="button" data-ont-del="' + o.row_index + '" class="btn btn-outline-danger btn-sm py-0 px-2">Eliminar</button>' +
-          '</div></td>' +
-        '</tr>';
-      }).join('');
+      const ontTotalPages = Math.max(1, Math.ceil(filtered.length / state.ontPageSize));
+      if (state.ontPage > ontTotalPages) state.ontPage = ontTotalPages;
+      if (state.ontPage < 1) state.ontPage = 1;
+
+      let ontBodyHtml = '';
+      if (!state.showOntTable) {
+        ontBodyHtml = '<div class="py-3 text-center text-secondary small">Listado de ONTs oculto (' + filtered.length + ' equipos). Pulsa <strong>Ver listado</strong> para desplegarlo.</div>';
+      } else if (!filtered.length) {
+        ontBodyHtml = '<div class="py-4 text-center text-secondary small">No hay ONTs con este filtro. Escanea el primer equipo arriba o carga los datos demo.</div>';
+      } else {
+        const ontStart = (state.ontPage - 1) * state.ontPageSize;
+        const rows = filtered.slice(ontStart, ontStart + state.ontPageSize).map(function (o) {
+          return '<tr>' +
+            '<td class="small text-nowrap"><div class="fw-bold font-monospace text-dark">' + esc(o.serie) + '</div>' + (o.mac ? '<div class="text-secondary font-monospace" style="font-size:11px;">' + esc(o.mac) + '</div>' : '') + '</td>' +
+            '<td class="small"><div class="fw-semibold">' + esc(o.marca || '-') + '</div><div class="text-secondary" style="font-size:12px;">' + esc(o.modelo || '-') + '</div></td>' +
+            '<td class="small">' + ontBadge(o.estado) + '<div class="text-secondary mt-1" style="font-size:11px;">' + esc(o.fecha_actualizacion || o.fecha_ingreso) + '</div></td>' +
+            '<td class="small">' + (o.nombre_cliente || o.contrato_cliente ? '<div class="fw-semibold">' + esc(o.nombre_cliente || '-') + '</div><div class="text-secondary font-monospace" style="font-size:11px;">' + esc(o.contrato_cliente || '') + (o.ticket_id ? ' · ' + esc(o.ticket_id) : '') + '</div>' : '<span class="text-secondary">—</span>') + '</td>' +
+            '<td class="small">' + esc(o.tecnico_asignado || 'Bodega') + '</td>' +
+            '<td class="text-end text-nowrap"><div class="d-inline-flex gap-1">' +
+              '<button type="button" data-ont-edit="' + o.row_index + '" class="btn btn-outline-secondary btn-sm py-0 px-2">Editar</button>' +
+              '<button type="button" data-ont-del="' + o.row_index + '" class="btn btn-outline-danger btn-sm py-0 px-2">Eliminar</button>' +
+            '</div></td>' +
+          '</tr>';
+        }).join('');
+        ontBodyHtml =
+          '<div class="table-responsive"><table class="table table-hover align-middle mb-0">' +
+            '<thead class="small text-secondary"><tr><th>Serie / MAC</th><th>Marca / Modelo</th><th>Estado</th><th>Cliente / Contrato</th><th>Ubicación / Técnico</th><th class="text-end">Acciones</th></tr></thead>' +
+            '<tbody>' + rows + '</tbody></table></div>' +
+          buildPagerHtml('ont', filtered.length, state.ontPage, state.ontPageSize);
+      }
 
       const tableHtml =
         '<div class="bn-card p-3">' +
@@ -2598,13 +2836,10 @@
                 return '<option value="' + s + '"' + (state.ontStatus === s ? ' selected' : '') + '>' + s + '</option>';
               }).join('') +
             '</select>' +
+            '<button id="ispOntToggleTable" type="button" class="btn btn-outline-secondary btn-sm text-nowrap"><i class="bi ' + (state.showOntTable ? 'bi-eye-slash' : 'bi-eye') + ' me-1"></i>' + (state.showOntTable ? 'Ocultar' : 'Ver listado (' + filtered.length + ')') + '</button>' +
             '<button id="ispOntCsv" type="button" class="btn btn-outline-secondary btn-sm"><i class="bi bi-download me-1"></i>CSV</button>' +
           '</div>' +
-          (!filtered.length
-            ? '<div class="py-4 text-center text-secondary small">No hay ONTs con este filtro. Escanea el primer equipo arriba o carga los datos demo.</div>'
-            : '<div class="table-responsive"><table class="table table-hover align-middle mb-0">' +
-                '<thead class="small text-secondary"><tr><th>Serie / MAC</th><th>Marca / Modelo</th><th>Estado</th><th>Cliente / Contrato</th><th>Ubicación / Técnico</th><th class="text-end">Acciones</th></tr></thead>' +
-                '<tbody>' + rows + '</tbody></table></div>') +
+          ontBodyHtml +
         '</div>';
 
       return formHtml + tableHtml;
@@ -3215,13 +3450,68 @@
       }
 
 
+      // --- Paginación universal y toggles de tablas grandes ---
+      $el.querySelectorAll('[data-pg-nav]').forEach(function (b) {
+        b.onclick = function () {
+          const pfx = b.getAttribute('data-pg-nav');
+          const to = Math.max(1, Number(b.getAttribute('data-pg-to') || 1));
+          if (pfx === 'nap') state.napPage = to;
+          else if (pfx === 'cli') state.cliPage = to;
+          else if (pfx === 'ont') state.ontPage = to;
+          else if (pfx === 'pay') state.payPage = to;
+          draw();
+        };
+      });
+      $el.querySelectorAll('[data-pg-size]').forEach(function (sel) {
+        sel.onchange = function () {
+          const pfx = sel.getAttribute('data-pg-size');
+          const sz = Math.max(10, Number(sel.value || 25));
+          if (pfx === 'nap') { state.napPageSize = sz; state.napPage = 1; }
+          else if (pfx === 'cli') { state.cliPageSize = sz; state.cliPage = 1; }
+          else if (pfx === 'ont') { state.ontPageSize = sz; state.ontPage = 1; }
+          else if (pfx === 'pay') { state.payPageSize = sz; state.payPage = 1; }
+          draw();
+        };
+      });
+
+      const cliTgl = $el.querySelector('#ispCliToggleTable');
+      if (cliTgl) cliTgl.onclick = function () { state.showCliTable = !state.showCliTable; draw(); };
+      const ontTgl = $el.querySelector('#ispOntToggleTable');
+      if (ontTgl) ontTgl.onclick = function () { state.showOntTable = !state.showOntTable; draw(); };
+      const payTgl = $el.querySelector('#ispPayToggleTable');
+      if (payTgl) payTgl.onclick = function () { state.showPayTable = !state.showPayTable; draw(); };
+
       // --- Cajas NAP y Radar de Demanda ---
-      if (state.subtab === 'naps') {
+      if (state.subtab === 'naps' && state.showNapMap) {
         setTimeout(initNapLeafletMap, 60);
+      } else if (state.napMapInstance) {
+        try { state.napMapInstance.remove(); } catch (e) {}
+        state.napMapInstance = null;
       }
 
+      const napBtnTglMap = $el.querySelector('#napBtnToggleMap');
+      if (napBtnTglMap) napBtnTglMap.onclick = function () { state.showNapMap = !state.showNapMap; draw(); };
+
+      const napBtnTglForm = $el.querySelector('#napBtnToggleForm');
+      if (napBtnTglForm) napBtnTglForm.onclick = function () { state.showNapForm = !state.showNapForm; draw(); };
+
+      const toggleNapTableFn = function () {
+        const curOpen = state.showNapTable !== null
+          ? state.showNapTable
+          : ((((state.data && state.data.naps) || []).length <= 30) || state.napSearch.trim().length > 0);
+        state.showNapTable = !curOpen;
+        draw();
+      };
+      const napBtnTglTable = $el.querySelector('#napBtnToggleTable');
+      if (napBtnTglTable) napBtnTglTable.onclick = toggleNapTableFn;
+      const napBtnExpandInline = $el.querySelector('#napBtnExpandTableInline');
+      if (napBtnExpandInline) napBtnExpandInline.onclick = function () { state.showNapTable = true; draw(); };
+
+      const napBtnClearAll = $el.querySelector('#napBtnClearAll');
+      if (napBtnClearAll) napBtnClearAll.onclick = openClearNapsModal;
+
       const napMapSecSel = $el.querySelector('#napMapSectorSel');
-      if (napMapSecSel) napMapSecSel.onchange = function () { state.napSectorFilter = napMapSecSel.value; draw(); };
+      if (napMapSecSel) napMapSecSel.onchange = function () { state.napSectorFilter = napMapSecSel.value; state.napPage = 1; draw(); };
       const napToggleLbl = $el.querySelector('#napToggleLbl');
       if (napToggleLbl) napToggleLbl.onchange = function () { state.napShowLabels = napToggleLbl.checked; initNapLeafletMap(); };
       const napToggleRad = $el.querySelector('#napToggleRad');
@@ -3269,13 +3559,15 @@
       if (napSearch) {
         napSearch.oninput = function () {
           state.napSearch = napSearch.value;
+          state.napPage = 1;
+          if (state.napSearch.trim().length > 0) state.showNapTable = true;
           draw();
           const f = $el.querySelector('#ispNapSearch');
           if (f) { f.focus(); f.setSelectionRange(f.value.length, f.value.length); }
         };
       }
       const napFlt = $el.querySelector('#ispNapFilter');
-      if (napFlt) napFlt.onchange = function () { state.napFilter = napFlt.value; draw(); };
+      if (napFlt) napFlt.onchange = function () { state.napFilter = napFlt.value; state.napPage = 1; draw(); };
 
       const btnNapSave = $el.querySelector('#napBtnSave');
       if (btnNapSave) {
@@ -3314,7 +3606,7 @@
         b.onclick = function () {
           const idx = Number(b.getAttribute('data-nap-edit'));
           const found = ((state.data && state.data.naps) || []).find(function (x) { return x.row_index === idx; });
-          if (found) { state.editingNap = Object.assign({}, found); draw(); }
+          if (found) { state.editingNap = Object.assign({}, found); state.showNapForm = true; draw(); }
         };
       });
       $el.querySelectorAll('[data-nap-del]').forEach(function (b) {
