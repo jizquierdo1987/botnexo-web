@@ -95,8 +95,8 @@
   function renderFooter() {
     $footer.innerHTML =
       '<div class="container py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">' +
-        '<span>&copy; ' + new Date().getFullYear() + ' BotNexo · AppNexo.dev</span>' +
-        '<span>Infraestructura Multi-Tenant Serverless · $0/mes fijos</span>' +
+        '<span>&copy; ' + new Date().getFullYear() + ' <strong>BotNexo</strong> · Suite de Automatización con IA</span>' +
+        '<span>Desarrollado por <a href="https://appnexo.dev" target="_blank" rel="noopener" class="fw-semibold text-success text-decoration-none">AppNexo · appnexo.dev <i class="bi bi-box-arrow-up-right ms-1"></i></a></span>' +
       '</div>';
   }
 
