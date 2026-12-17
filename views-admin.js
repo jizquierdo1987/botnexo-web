@@ -672,7 +672,7 @@
       if (window.BotQuirofanosUI && window.BotQuirofanosUI.render) {
         window.BotQuirofanosUI.render($body, orgData);
       } else {
-        $body.innerHTML = '<div class="alert alert-warning small">Falta cargar <code>quirofanos-ui.js</code> en index.html.</div>';
+        $body.innerHTML = '<div class="alert alert-warning small">El módulo de Quirófanos no se cargó correctamente. Recarga la página con Cmd/Ctrl + Shift + R.</div>';
       }
     }
     else if (adminTab === 'mapa') renderTabMapa($body);
@@ -684,7 +684,7 @@
       if (window.BotIspUI && window.BotIspUI.render) {
         window.BotIspUI.render($body, orgData);
       } else {
-        $body.innerHTML = '<div class="alert alert-warning small">Falta cargar <code>isp-ui.js</code> en index.html.</div>';
+        $body.innerHTML = '<div class="alert alert-warning small">El módulo de Operaciones ISP no se cargó correctamente. Recarga la página con Cmd/Ctrl + Shift + R.</div>';
       }
     }
   }
@@ -1696,7 +1696,7 @@
         if (cmd === 'CERRAR_SESION') {
           window.BotApp.openModal(
             'Cerrar sesión de WhatsApp',
-            '<p class="small mb-0">Se desconectará el número actual y la Raspberry Pi generará un <strong>nuevo código QR</strong> en unos segundos. ¿Deseas continuar?</p>',
+            '<p class="small mb-0">Se desconectará el número actual y el servidor del bot generará un <strong>nuevo código QR</strong> en unos segundos. ¿Deseas continuar?</p>',
             '<button class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>' +
             '<button class="btn btn-danger btn-sm fw-semibold" id="btnConfirmLogoutWa">Sí, generar nuevo QR</button>'
           );
@@ -1830,7 +1830,7 @@
         if (res && res.config) paintAlertCfg(res.config);
       } catch (e) {
         bdg.className = 'badge text-bg-light border text-secondary';
-        bdg.textContent = 'Pendiente activar BotMonitorService.gs';
+        bdg.textContent = 'Servicio de alertas no disponible';
       }
 
       btnSave.onclick = async function () {
@@ -1978,7 +1978,7 @@
       '</div></div>' +
       '<div class="col-lg-6"><div class="bn-card p-4 h-100">' +
         '<h6 class="fw-bold mb-3"><i class="bi bi-envelope-paper me-1 text-primary"></i>Correo Propio BYOK (Brevo / Resend)</h6>' +
-        '<p class="small text-secondary">Configura tu propia API de correo (sin consumir la cuota diaria de Gmail). Clave actual: <strong>' + (mail.configured ? esc(mail.key_masked) : 'No configurada') + '</strong></p>' +
+        '<p class="small text-secondary">Envía notificaciones corporativas con tu propio remitente y dominio (Brevo / Resend). Clave actual: <strong>' + (mail.configured ? esc(mail.key_masked) : 'No configurada') + '</strong></p>' +
         '<button class="btn btn-outline-primary btn-sm" id="btnOpenOrgMail">Configurar Correo BYOK</button>' +
       '</div></div>' +
     '</div>';

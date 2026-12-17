@@ -279,8 +279,8 @@
       'ultimo_pago', 'notas', 'ont_serie', 'ont_modelo'
     ];
     const sample = [
-      ['GN-2001', '1900112233', 'Ana Lucía Paredes', '593991112233', 'Plan GoPlus 850 Mbps', '23.90', 'Día 05 de cada mes', '0', 'Activo', 'Barrio Norte / NAP-04', '03/12/2026', 'Migrado desde Excel', 'HWTC90112233', 'Huawei EG8145X6'],
-      ['GN-2002', '1900445566', 'Pedro Antonio Loja', '593982223344', 'Plan GoEssencial 700 Mbps', '19.90', 'Día 10 de cada mes', '19.90', 'En mora', 'Sector Sur / NAP-08', '10/11/2026', '1 factura pendiente', 'ZTEG88223344', 'ZTE F6600P']
+      ['ISP-2001', '1900112233', 'Ana Lucía Paredes', '593991112233', 'Plan Fibra Plus 500 Mbps', '23.90', 'Día 05 de cada mes', '0', 'Activo', 'Barrio Norte / NAP-04', '03/12/2026', 'Migrado desde Excel', 'HWTC90112233', 'Huawei EG8145X6'],
+      ['ISP-2002', '1900445566', 'Pedro Antonio Loja', '593982223344', 'Plan Fibra Hogar 300 Mbps', '19.90', 'Día 10 de cada mes', '19.90', 'En mora', 'Sector Sur / NAP-08', '10/11/2026', '1 factura pendiente', 'ZTEG88223344', 'ZTE F6600P']
     ];
     const csvLines = [headers.join(',')].concat(sample.map(function (r) {
       return r.map(function (v) { return '"' + String(v).replace(/"/g, '""') + '"'; }).join(',');
@@ -1024,7 +1024,7 @@
         state.data = r;
         if (needsSync(r) || options.expectSync) {
           state.syncAttempts = 0;
-          state.syncLabel = options.syncLabel || 'Sincronizando base ISP con la Raspberry Pi...';
+          state.syncLabel = options.syncLabel || 'Sincronizando base ISP con el servidor del bot...';
           draw();
           scheduleAutoSync(state.syncLabel);
         } else {
@@ -1423,7 +1423,7 @@
         (isApprove
           ? '<div class="row g-2 small mb-2">' +
               '<div class="col-md-5"><label class="form-label fw-semibold mb-1">Monto verificado</label><input id="revPayMonto" type="number" step="0.01" class="form-control form-control-sm" value="' + esc(pg.monto) + '" /></div>' +
-              '<div class="col-md-7"><label class="form-label fw-semibold mb-1">Aplicación en Clientes_ISP</label><select id="revPayModo" class="form-select form-select-sm"><option value="SALDAR">Saldar cuenta ($0) y Activar servicio</option><option value="ABONAR">Abonar este monto al saldo pendiente</option></select></div>' +
+              '<div class="col-md-7"><label class="form-label fw-semibold mb-1">Aplicación en estado de cuenta</label><select id="revPayModo" class="form-select form-select-sm"><option value="SALDAR">Saldar cuenta ($0) y Activar servicio</option><option value="ABONAR">Abonar este monto al saldo pendiente</option></select></div>' +
             '</div>'
           : '') +
         '<div class="small mb-2">' +
@@ -1486,7 +1486,7 @@
           '<button type="button" id="csvBtnDlTpl" class="btn btn-outline-success btn-sm text-nowrap"><i class="bi bi-download me-1"></i>Plantilla CSV</button>' +
         '</div>' +
         '<div id="csvPreviewBox" class="small text-secondary py-2">Selecciona un archivo CSV para previsualizar los registros...</div>' +
-        '<div class="form-check small mt-2"><input class="form-check-input" type="checkbox" id="csvSyncOnts" checked /><label class="form-check-label fw-semibold" for="csvSyncOnts">Sincronizar series ONT del archivo en <code>Inventario_ONTs</code></label></div>',
+        '<div class="form-check small mt-2"><input class="form-check-input" type="checkbox" id="csvSyncOnts" checked /><label class="form-check-label fw-semibold" for="csvSyncOnts">Sincronizar series ONT del archivo en el <strong>Inventario de ONTs</strong></label></div>',
         '<button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>' +
         '<button type="button" class="btn bn-btn-primary btn-sm fw-semibold" id="csvBtnRun" disabled><i class="bi bi-upload me-1"></i>Importar Abonados</button>'
       );
@@ -1718,7 +1718,7 @@
       window.BotApp.openModal(
         'Eliminar Base de Cajas NAP',
         '<div class="alert alert-danger py-2 px-3 small mb-3">' +
-          '<i class="bi bi-exclamation-triangle-fill me-1"></i>Esta acción elimina registros de <code>NAPs_ISP</code> y actualiza de inmediato la cobertura en el bot WhatsApp.' +
+          '<i class="bi bi-exclamation-triangle-fill me-1"></i>Esta acción elimina registros de la <strong>base de Cajas NAP</strong> y actualiza de inmediato la cobertura en el bot de WhatsApp.' +
         '</div>' +
         '<div class="mb-3 small">' +
           '<label class="form-label fw-semibold mb-1">¿Qué deseas eliminar?</label>' +
@@ -1989,7 +1989,7 @@
     function renderClientes(list, moneda) {
       const ed = state.editingClient || {
         row_index: 0, contrato: '', cedula_id: '', nombre: '', whatsapp: '',
-        plan: 'Plan GoPlus 850 Mbps', mensualidad: 23.90, dia_corte: 'Día 05 de cada mes',
+        plan: 'Plan Fibra Plus 500 Mbps', mensualidad: 23.90, dia_corte: 'Día 05 de cada mes',
         saldo_pendiente: 0, estado_servicio: 'Activo', sector_nodo: '', ultimo_pago: '', notas: '',
         ont_serie: '', ont_modelo: ''
       };
@@ -2221,7 +2221,7 @@
       const sectores = d.sectores || [];
       const notifs = d.notificaciones || [];
       const moneda = d.moneda || 'USD';
-      const orgName = (orgData && orgData.organization && orgData.organization.nombre) || 'GONET Fibra Óptica';
+      const orgName = (orgData && orgData.organization && orgData.organization.nombre) || 'Tu Proveedor ISP';
 
       const filtered = getFilteredNoticeRecipients(clients);
       const selectedValid = filtered.filter(function (c) {
@@ -2230,7 +2230,7 @@
 
       const sampleCli = selectedValid[0] || filtered[0] || {
         nombre: 'Juan Pérez', contrato: 'GN-1001', saldo_pendiente: 23.90,
-        plan: 'Plan GoPlus 850 Mbps', sector_nodo: 'Barrio Norte / NAP-04', dia_corte: 'Día 05 de cada mes'
+        plan: 'Plan Fibra Plus 500 Mbps', sector_nodo: 'Barrio Norte / NAP-04', dia_corte: 'Día 05 de cada mes'
       };
       const previewMsg = String(state.noticeText || '')
         .replace(/\{nombre\}/gi, sampleCli.nombre || 'Cliente')
@@ -2249,7 +2249,7 @@
       const composerCard =
         '<div class="bn-card p-3 mb-3">' +
           '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">' +
-            '<div><div class="fw-bold small"><i class="bi bi-broadcast text-warning me-1"></i>Avisos Masivos por Nodo NAP y Recordatorios de Corte</div><div class="small text-secondary">Filtra abonados afectados, elige una plantilla y la Raspberry Pi despachará los mensajes por WhatsApp de forma segura (~2 seg/mensaje).</div></div>' +
+            '<div><div class="fw-bold small"><i class="bi bi-broadcast text-warning me-1"></i>Avisos Masivos por Nodo NAP y Recordatorios de Corte</div><div class="small text-secondary">Filtra abonados afectados, elige una plantilla y el servidor del bot despachará los mensajes por WhatsApp de forma dosificada (~2 seg/mensaje).</div></div>' +
           '</div>' +
           '<div class="row g-2 small mb-3">' +
             '<div class="col-md-4"><label class="form-label fw-semibold mb-1">Sector / Caja NAP</label><select id="avSector" class="form-select form-select-sm">' + sectorOpts + '</select></div>' +
@@ -2466,7 +2466,7 @@
                 : '') +
               (naps.length === 0 ? '<button type="button" id="napBtnSeedDemo" class="btn btn-outline-success btn-sm fw-semibold"><i class="bi bi-magic me-1"></i>Cargar NAPs Demo</button>' : '') +
               '<button type="button" id="napBtnImport" class="btn btn-outline-primary btn-sm fw-semibold"><i class="bi bi-geo-alt me-1"></i>Importar CSV / KML / GeoJSON</button>' +
-              (naps.length > 0 ? '<button type="button" id="napBtnRecalc" class="btn btn-outline-dark btn-sm" title="Actualiza ocupación cruzando Clientes_ISP"><i class="bi bi-arrow-repeat me-1"></i>Recalcular Uso</button>' : '') +
+              (naps.length > 0 ? '<button type="button" id="napBtnRecalc" class="btn btn-outline-dark btn-sm" title="Actualiza la ocupación cruzando la base de abonados activos"><i class="bi bi-arrow-repeat me-1"></i>Recalcular Uso</button>' : '') +
               (naps.length > 0 ? '<button type="button" id="napBtnExpGeo" class="btn btn-outline-secondary btn-sm" title="Descargar GeoJSON para QGIS"><i class="bi bi-download me-1"></i>GeoJSON</button>' : '') +
               (naps.length > 0 ? '<button type="button" id="napBtnClearAll" class="btn btn-outline-danger btn-sm fw-semibold" title="Vaciar base NAP completa o eliminar un sector"><i class="bi bi-trash3 me-1"></i>Vaciar NAPs</button>' : '') +
             '</div>' +
@@ -3195,7 +3195,7 @@
           if (!found) return;
           window.BotApp.openModal(
             'Eliminar abonado',
-            '<p class="small mb-0">¿Eliminar a <strong>' + esc(found.nombre) + '</strong> (' + esc(found.contrato) + ') de Clientes_ISP?</p>',
+            '<p class="small mb-0">¿Eliminar a <strong>' + esc(found.nombre) + '</strong> (' + esc(found.contrato) + ') de la base de abonados?</p>',
             '<button class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button><button class="btn btn-danger btn-sm fw-semibold" id="btnDelCliOk">Eliminar</button>'
           );
           document.getElementById('btnDelCliOk').onclick = async function () {
@@ -3321,9 +3321,9 @@
           if (prevEl) {
             const clients = (state.data && state.data.clientes) || [];
             const filtered = getFilteredNoticeRecipients(clients);
-            const sample = filtered[0] || { nombre: 'Juan Pérez', contrato: 'GN-1001', saldo_pendiente: 23.90, plan: 'Plan GoPlus 850 Mbps', sector_nodo: 'Barrio Norte / NAP-04', dia_corte: 'Día 05' };
+            const sample = filtered[0] || { nombre: 'Juan Pérez', contrato: 'GN-1001', saldo_pendiente: 23.90, plan: 'Plan Fibra Plus 500 Mbps', sector_nodo: 'Barrio Norte / NAP-04', dia_corte: 'Día 05' };
             const mon = (state.data && state.data.moneda) || 'USD';
-            const orgName = (orgData && orgData.organization && orgData.organization.nombre) || 'GONET Fibra Óptica';
+            const orgName = (orgData && orgData.organization && orgData.organization.nombre) || 'Tu Proveedor ISP';
             prevEl.textContent = String(state.noticeText || '')
               .replace(/\{nombre\}/gi, sample.nombre || 'Cliente')
               .replace(/\{contrato\}/gi, sample.contrato || '')
@@ -3417,7 +3417,7 @@
                 '<div><strong>Referencia:</strong> ' + esc(state.noticeRef || 'Aviso ISP') + '</div>' +
                 '<div><strong>Tiempo estimado de despacho dosificado:</strong> ~' + estSec + ' segundos</div>' +
               '</div>' +
-              '<div class="text-secondary">La Raspberry Pi enviará cada mensaje con pausa anti-bloqueo (~2 seg) y actualizará el estado en el monitor.</div>' +
+              '<div class="text-secondary">El servidor del bot enviará cada mensaje con pausa anti-bloqueo (~2 seg) y actualizará el estado en el monitor.</div>' +
             '</div>',
             '<button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>' +
             '<button type="button" class="btn btn-warning btn-sm fw-semibold" id="avConfirmSendBtn"><i class="bi bi-send-fill me-1"></i>Confirmar y Enviar (' + selected.length + ')</button>'
