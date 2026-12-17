@@ -13,8 +13,9 @@
     }
     if (id === 'pro_byok' || id === 'pro') {
       return [
-        { icon: 'bi-router', text: 'Suite ISP (Bodega, Escáner ONT, Cobranza /pagar y Avisos NAP)' },
-        { icon: 'bi-hospital', text: 'Suite Salud (Quirófanos, PIN Encamados y Reagendación Masiva)' },
+        { icon: 'bi-diagram-3', text: 'GIS de Cajas NAP (QGIS CSV/KML/GeoJSON), /cobertura y Radar de Demanda' },
+        { icon: 'bi-router', text: 'Suite ISP (Bodega FTTH, Escáner ONT, Cobranza /pagar y Avisos NAP)' },
+        { icon: 'bi-bell', text: 'Continuidad 24/7: Watchdog + Alertas Correo/Telegram y Suite Salud' },
         { icon: 'bi-file-earmark-spreadsheet', text: 'Importador CSV masivo + Pago anual con 2 meses gratis' }
       ];
     }
@@ -53,7 +54,7 @@
         notas_voz: true,
         permitir_byok_ia: true,
         permitir_byok_mail: true,
-        descripcion: 'Suite completa para ISPs (Bodega, ONTs, Cobranza y NAP) y Clínicas.'
+        descripcion: 'Suite completa para ISPs (GIS NAPs, /cobertura, Bodega, ONTs y Cobranza) y Clínicas.'
       },
       {
         plan_id: 'enterprise',
@@ -151,26 +152,28 @@
                 '<a href="' + waSupport + '" target="_blank" class="btn btn-outline-success fw-semibold px-4 py-2 rounded-3"><i class="bi bi-whatsapp me-2"></i>WhatsApp</a>' +
               '</div>' +
               '<div class="d-flex flex-wrap gap-3 small text-secondary">' +
-                '<span><i class="bi bi-building text-success me-1"></i>Multi-organización aislada</span>' +
-                '<span><i class="bi bi-upc-scan text-success me-1"></i>Escáner ONT y Bodega FTTH</span>' +
-                '<span><i class="bi bi-shield-lock text-success me-1"></i>MFA TOTP + Caché Edge</span>' +
+                '<span><i class="bi bi-building text-success me-1"></i>Entornos 100% aislados</span>' +
+                '<span><i class="bi bi-diagram-3 text-success me-1"></i>Mapa NAPs QGIS + Escáner ONT</span>' +
+                '<span><i class="bi bi-shield-lock text-success me-1"></i>Watchdog 24/7 + MFA TOTP</span>' +
               '</div>' +
             '</div>' +
             '<div class="col-lg-5">' +
               '<div class="bn-card p-4">' +
                 '<div class="d-flex justify-content-between align-items-center mb-3">' +
-                  '<div class="d-flex gap-1"><span class="rounded-circle bg-secondary-subtle" style="width:9px;height:9px"></span><span class="rounded-circle bg-secondary-subtle" style="width:9px;height:9px"></span><span class="rounded-circle bg-secondary-subtle" style="width:9px;height:9px"></span></div>' +
-                  '<span class="small text-secondary fw-semibold">Portal público por empresa</span>' +
+                  '<div class="d-flex gap-1"><span class="rounded-circle bg-success" style="width:9px;height:9px"></span><span class="rounded-circle bg-warning" style="width:9px;height:9px"></span><span class="rounded-circle bg-secondary-subtle" style="width:9px;height:9px"></span></div>' +
+                  '<span class="badge text-bg-light border text-success fw-semibold">Arquitectura White-Label</span>' +
                 '</div>' +
                 '<div class="row g-3 mb-3">' +
-                  '<div class="col-6"><div class="bn-stat-box"><div class="small text-secondary">Países listos</div><div class="fs-3 fw-black">7+</div></div></div>' +
+                  '<div class="col-6"><div class="bn-stat-box"><div class="small text-secondary">Disponibilidad</div><div class="fs-3 fw-black text-success">24/7</div></div></div>' +
                   '<div class="col-6"><div class="bn-stat-box"><div class="small text-secondary">Aislamiento</div><div class="fs-3 fw-black">100%</div></div></div>' +
                 '</div>' +
-                '<label class="form-label small fw-bold mb-1">Ir directo a una organización</label>' +
-                '<div class="input-group">' +
-                  '<span class="input-group-text small">/o/</span>' +
-                  '<input type="text" id="quickOrgSlug" class="form-control" placeholder="ej: tu-empresa" />' +
-                  '<button class="btn bn-btn-primary" type="button" id="btnQuickOrg">Abrir</button>' +
+                '<ul class="list-unstyled small text-secondary mb-3">' +
+                  '<li class="mb-2 d-flex align-items-start gap-2"><i class="bi bi-geo-alt-fill text-success mt-1"></i><span><strong>Cobertura GPS (/cobertura)</strong> y Mapa Semáforo de Cajas NAP compatible con QGIS.</span></li>' +
+                  '<li class="mb-2 d-flex align-items-start gap-2"><i class="bi bi-lightning-charge-fill text-success mt-1"></i><span><strong>0 tokens IA</strong> en saldo (/cuenta), cobranza (/pagar), soporte y avisos masivos.</span></li>' +
+                  '<li class="mb-0 d-flex align-items-start gap-2"><i class="bi bi-bell-fill text-success mt-1"></i><span><strong>Monitoreo proactivo</strong> con alertas por Correo y Telegram ante cualquier desconexión.</span></li>' +
+                '</ul>' +
+                '<div class="d-grid">' +
+                  '<a href="#solicitar" class="btn bn-btn-primary btn-sm fw-semibold py-2"><i class="bi bi-rocket-takeoff me-1"></i>Activar entorno de prueba privado</a>' +
                 '</div>' +
               '</div>' +
             '</div>' +
@@ -194,7 +197,7 @@
           '<div class="text-center mb-4">' +
             '<span class="bn-eyebrow">Suscripciones</span>' +
             '<h2 class="fw-bold mb-2">' + esc(I18n.t('sec_plans')) + '</h2>' +
-            '<p class="small text-secondary mb-0">Sin costos ocultos por conversación. Los flujos de saldo, cobranza, escáner ONT y avisos NAP consumen <strong>0 tokens IA</strong>.</p>' +
+            '<p class="small text-secondary mb-0">Sin costos ocultos por conversación. Los flujos de cobertura GPS, saldo, cobranza, escáner ONT y avisos NAP consumen <strong>0 tokens IA</strong>.</p>' +
           '</div>' +
           '<div class="row g-4">' + planCards + '</div>' +
           '<div class="text-center mt-4 small text-secondary">' +
@@ -226,7 +229,7 @@
                 '<select id="ldPlan" class="form-select">' + planSelectOpts + '</select></div>' +
               '<div class="col-md-6"><label class="form-label small fw-semibold">Correo electrónico *</label><input type="email" id="ldEmail" class="form-control" required /></div>' +
               '<div class="col-md-6"><label class="form-label small fw-semibold">WhatsApp (con código de país) *</label><input type="tel" id="ldWhatsapp" class="form-control" placeholder="+593 99..." required /></div>' +
-              '<div class="col-12"><label class="form-label small fw-semibold">Cuéntanos qué deseas automatizar</label><textarea id="ldMensaje" rows="3" class="form-control" placeholder="Ej: Control de bodega y ONTs, cobranza por WhatsApp, avisos por caja NAP, citas médicas..."></textarea></div>' +
+              '<div class="col-12"><label class="form-label small fw-semibold">Cuéntanos qué deseas automatizar</label><textarea id="ldMensaje" rows="3" class="form-control" placeholder="Ej: Cobertura por cajas NAP, control de bodega y ONTs, cobranza por WhatsApp, citas médicas..."></textarea></div>' +
               '<div class="col-12"><div id="ldMsg" class="alert d-none small py-2 mb-0"></div></div>' +
               '<div class="col-12 d-flex flex-wrap gap-2 justify-content-end">' +
                 '<a href="' + waSupport + '" target="_blank" class="btn btn-outline-success fw-semibold"><i class="bi bi-whatsapp me-1"></i>Escribir directo por WhatsApp</a>' +
@@ -236,13 +239,6 @@
           '</div>' +
         '</div>' +
       '</section>';
-
-    const openOrg = function () {
-      const slug = document.getElementById('quickOrgSlug').value.trim();
-      if (slug) window.BotApp.navigate('/o/' + encodeURIComponent(slug));
-    };
-    document.getElementById('btnQuickOrg').onclick = openOrg;
-    document.getElementById('quickOrgSlug').onkeydown = function (ev) { if (ev.key === 'Enter') openOrg(); };
 
     $app.querySelectorAll('[data-plan-pick]').forEach(function (a) {
       a.addEventListener('click', function () {
@@ -294,7 +290,7 @@
           '<form id="loginForm">' +
             '<div class="mb-3"><label class="form-label small fw-semibold">Correo electrónico</label><input type="email" id="lgEmail" class="form-control" autocomplete="email" required /></div>' +
             '<div class="mb-3"><label class="form-label small fw-semibold">Contraseña</label><input type="password" id="lgPassword" class="form-control" autocomplete="current-password" required /></div>' +
-            '<div class="mb-3"><label class="form-label small fw-semibold text-secondary">Organización <span class="fw-normal">(opcional)</span></label><input type="text" id="lgSlug" class="form-control form-control-sm" placeholder="ej: go_net, clinica-sur" value="' + esc(prefillSlug || '') + '" /></div>' +
+            '<div class="mb-3"><label class="form-label small fw-semibold text-secondary">Código de organización <span class="fw-normal">(opcional)</span></label><input type="text" id="lgSlug" class="form-control form-control-sm" placeholder="ej: tu-empresa" value="' + esc(prefillSlug || '') + '" /></div>' +
             '<div id="lgErr" class="alert alert-danger py-2 px-3 small d-none"></div>' +
             '<button type="submit" id="btnLgSubmit" class="btn bn-btn-primary w-100 py-2">Ingresar</button>' +
           '</form>' +
