@@ -169,7 +169,7 @@
                 '<label class="form-label small fw-bold mb-1">Ir directo a una organización</label>' +
                 '<div class="input-group">' +
                   '<span class="input-group-text small">/o/</span>' +
-                  '<input type="text" id="quickOrgSlug" class="form-control" placeholder="ej: go_net o clinica-sur" />' +
+                  '<input type="text" id="quickOrgSlug" class="form-control" placeholder="ej: tu-empresa" />' +
                   '<button class="btn bn-btn-primary" type="button" id="btnQuickOrg">Abrir</button>' +
                 '</div>' +
               '</div>' +
@@ -213,7 +213,7 @@
             '</div>' +
             '<form id="leadForm" class="row g-3">' +
               '<div class="col-md-6"><label class="form-label small fw-semibold">Tu nombre *</label><input type="text" id="ldNombre" class="form-control" required /></div>' +
-              '<div class="col-md-6"><label class="form-label small fw-semibold">Empresa / Organización *</label><input type="text" id="ldEmpresa" class="form-control" placeholder="Ej: GoNet / FibraNet / Clínica Sur" required /></div>' +
+              '<div class="col-md-6"><label class="form-label small fw-semibold">Empresa / Organización *</label><input type="text" id="ldEmpresa" class="form-control" placeholder="Ej: Fibra Norte / Clínica Central / Mi Empresa" required /></div>' +
               '<div class="col-md-4"><label class="form-label small fw-semibold">Sector / Rubro</label>' +
                 '<select id="ldRubro" class="form-select">' +
                   '<option value="telecom">Telecomunicaciones / ISP</option>' +
