@@ -1385,7 +1385,40 @@
             (ai.key_configured ? '<button class="btn btn-outline-danger btn-sm" id="btnClearByok"><i class="bi bi-trash3 me-1"></i>Eliminar API Key</button>' : '') +
             '<button class="btn bn-btn-primary btn-sm" id="btnSaveByok">Guardar Motor IA y Aplicar</button>' +
           '</div>' +
-        '</div></div>' : '');
+        '</div></div>' : '') +
+      '<div class="bn-card p-4 mt-4 border-warning">' +
+        '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">' +
+          '<h6 class="fw-bold mb-0"><i class="bi bi-bell-fill text-warning me-1"></i>Alertas 24/7 por Caída o Desvinculación QR (Correo y Telegram)</h6>' +
+          '<span class="badge text-bg-light border" id="alStatusBadge">Cargando...</span>' +
+        '</div>' +
+        '<p class="small text-secondary mb-3">Recibe un aviso automático si WhatsApp se desvincula (pide nuevo QR) o el bot queda sin conexión por más de 5 minutos, más una confirmación al reconectar.</p>' +
+        '<div class="row g-3 small">' +
+          '<div class="col-12">' +
+            '<div class="form-check form-switch">' +
+              '<input class="form-check-input" type="checkbox" id="alActiva" />' +
+              '<label class="form-check-label fw-semibold" for="alActiva">Activar alertas automáticas 24/7 para esta organización</label>' +
+            '</div>' +
+          '</div>' +
+          '<div class="col-md-6">' +
+            '<label class="form-label fw-semibold mb-1">Correo(s) de alerta (separados por coma)</label>' +
+            '<input type="text" id="alEmail" class="form-control form-control-sm" placeholder="soporte@tu-isp.com, gerencia@tu-isp.com" />' +
+          '</div>' +
+          '<div class="col-md-6">' +
+            '<label class="form-label fw-semibold mb-1">Telegram Chat ID (personal o grupo técnico)</label>' +
+            '<input type="text" id="alTgChat" class="form-control form-control-sm font-monospace" placeholder="Ej: 123456789 o -1001234567890" />' +
+            '<div class="form-text" id="alTgHelp">Abre Telegram, envía <code>/start</code> al bot de alertas y consulta tu ID en <code>@userinfobot</code>.</div>' +
+          '</div>' +
+          '<div class="col-12">' +
+            '<label class="form-label fw-semibold mb-1">Token Bot Telegram propio <span class="fw-normal text-secondary" id="alTgTokHint">(opcional — vacío usa el bot global de BotNexo)</span></label>' +
+            '<input type="password" id="alTgTok" class="form-control form-control-sm font-monospace" placeholder="123456789:AAH... (opcional, de @BotFather)" />' +
+          '</div>' +
+          '<div class="col-12 d-flex flex-wrap justify-content-end gap-2">' +
+            '<button type="button" class="btn btn-outline-danger btn-sm d-none" id="btnAlClearTok"><i class="bi bi-trash3 me-1"></i>Quitar Token Propio</button>' +
+            '<button type="button" class="btn btn-outline-primary btn-sm" id="btnAlTest"><i class="bi bi-send me-1"></i>Enviar Alerta de Prueba</button>' +
+            '<button type="button" class="btn bn-btn-primary btn-sm" id="btnAlSave"><i class="bi bi-save me-1"></i>Guardar Alertas</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
 
     function pollBotCommandUntilDone(attempt) {
       if (attempt > 8 || adminTab !== 'conexion') return;
@@ -1535,6 +1568,119 @@
         }
       };
     }
+
+    // Cargar y gestionar configuración de Alertas 24/7 (Correo + Telegram)
+    (async function initAlertCard() {
+      const bdg = document.getElementById('alStatusBadge');
+      const chkAct = document.getElementById('alActiva');
+      const inpMail = document.getElementById('alEmail');
+      const inpChat = document.getElementById('alTgChat');
+      const inpTok = document.getElementById('alTgTok');
+      const tokHint = document.getElementById('alTgTokHint');
+      const btnClearTok = document.getElementById('btnAlClearTok');
+      const btnTest = document.getElementById('btnAlTest');
+      const btnSave = document.getElementById('btnAlSave');
+      if (!bdg || !btnSave) return;
+
+      const paintAlertCfg = function (cfg) {
+        chkAct.checked = Boolean(cfg.activa);
+        inpMail.value = cfg.email || '';
+        inpChat.value = cfg.telegram_chat_id || '';
+        inpTok.value = '';
+        bdg.className = 'badge ' + (cfg.activa ? 'text-bg-success' : 'text-bg-secondary');
+        bdg.textContent = cfg.activa ? 'Alertas Activas' : 'Desactivadas';
+        if (cfg.telegram_token_configured) {
+          tokHint.textContent = '(Guardado: ' + cfg.telegram_token_masked + ' — deja vacío para conservarlo)';
+          btnClearTok.classList.remove('d-none');
+        } else {
+          tokHint.textContent = cfg.platform_telegram_ready
+            ? '(opcional — Bot Telegram global de BotNexo listo)'
+            : '(pega tu token de @BotFather si deseas recibir alertas en Telegram)';
+          btnClearTok.classList.add('d-none');
+        }
+      };
+
+      try {
+        const res = await window.BotApi.post(
+          'org_alert_config_get',
+          { org_id: orgData.organization.org_id },
+          { useTenantShard: true, bypassCache: true }
+        );
+        if (res && res.config) paintAlertCfg(res.config);
+      } catch (e) {
+        bdg.className = 'badge text-bg-light border text-secondary';
+        bdg.textContent = 'Pendiente activar BotMonitorService.gs';
+      }
+
+      btnSave.onclick = async function () {
+        btnSave.disabled = true;
+        btnSave.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Guardando...';
+        try {
+          const r = await window.BotApi.post('org_alert_config_save', {
+            org_id: orgData.organization.org_id,
+            activa: chkAct.checked,
+            email: inpMail.value.trim(),
+            telegram_chat_id: inpChat.value.trim(),
+            telegram_token: inpTok.value.trim()
+          }, { useTenantShard: true });
+          window.BotApp.toast(r.message);
+          const fresh = await window.BotApi.post(
+            'org_alert_config_get',
+            { org_id: orgData.organization.org_id },
+            { useTenantShard: true, bypassCache: true }
+          );
+          if (fresh && fresh.config) paintAlertCfg(fresh.config);
+        } catch (e) {
+          window.BotApp.toast('Error: ' + e.message);
+        } finally {
+          btnSave.disabled = false;
+          btnSave.innerHTML = '<i class="bi bi-save me-1"></i>Guardar Alertas';
+        }
+      };
+
+      btnClearTok.onclick = async function () {
+        btnClearTok.disabled = true;
+        try {
+          const r = await window.BotApi.post('org_alert_config_save', {
+            org_id: orgData.organization.org_id,
+            activa: chkAct.checked,
+            email: inpMail.value.trim(),
+            telegram_chat_id: inpChat.value.trim(),
+            clear_telegram_token: true
+          }, { useTenantShard: true });
+          window.BotApp.toast(r.message);
+          const fresh = await window.BotApi.post(
+            'org_alert_config_get',
+            { org_id: orgData.organization.org_id },
+            { useTenantShard: true, bypassCache: true }
+          );
+          if (fresh && fresh.config) paintAlertCfg(fresh.config);
+        } catch (e) {
+          window.BotApp.toast('Error: ' + e.message);
+        } finally {
+          btnClearTok.disabled = false;
+        }
+      };
+
+      btnTest.onclick = async function () {
+        btnTest.disabled = true;
+        btnTest.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Enviando...';
+        try {
+          const r = await window.BotApi.post('org_alert_config_test', {
+            org_id: orgData.organization.org_id,
+            email: inpMail.value.trim(),
+            telegram_chat_id: inpChat.value.trim(),
+            telegram_token: inpTok.value.trim()
+          }, { useTenantShard: true });
+          window.BotApp.toast(r.message);
+        } catch (e) {
+          window.BotApp.toast('Error: ' + e.message);
+        } finally {
+          btnTest.disabled = false;
+          btnTest.innerHTML = '<i class="bi bi-send me-1"></i>Enviar Alerta de Prueba';
+        }
+      };
+    })();
   }
 
   function renderTabConocimiento($el, $app) {
