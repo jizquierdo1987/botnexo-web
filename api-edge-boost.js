@@ -18,6 +18,7 @@
     org_encamados_list: 15000,
     org_notificaciones_list: 10000,
     org_isp_overview: 20000,
+    org_bingo_config_get: 15000,
     org_kb_get: 45000,
     org_team_list: 45000,
     public_org_portal: 60000,

@@ -83,6 +83,25 @@
         pagos: 'Transferencias, tarjetas, contra entrega y requisitos de factura.',
         reglas: 'Confirmar disponibilidad antes de prometer entrega inmediata.'
       }
+    },
+    bingos: {
+      label: 'Bingos y Eventos',
+      icon: 'bi-ticket-perforated-fill',
+      badge: 'Suite Bingos',
+      queues: { Ventas: 'Pedidos Bingo', Reparaciones: 'Consultas / Reclamos', Agente: 'Organizador' },
+      highlights: [
+        'Venta de Cartones 24/7 conectada a BingoPro',
+        'Lectura de Comprobantes con Visión IA (BYOK)',
+        'Aprobación por WhatsApp y Entrega Automática de PDF'
+      ],
+      kbHints: {
+        identidad: 'Nombre del bingo/organización, ciudad, canal oficial de YouTube/WhatsApp y horarios.',
+        planes: 'Modalidad (75 o 90 bolas), premios por línea/cartón lleno, promos y dinámica del juego.',
+        cobertura: 'Enlace de transmisión en vivo, modalidad online/mixta y forma de entrega de premios.',
+        soporte: 'Cómo cantar/reclamar BINGO en vivo, tiempos de tolerancia y reglas en empates.',
+        pagos: 'Instrucciones de pago, bancos aceptados y confirmación con foto del comprobante.',
+        reglas: 'Nunca inventar stock ni precios fuera del catálogo en vivo de BingoPro; nunca entregar cartones sin aprobación del admin.'
+      }
     }
   };
 

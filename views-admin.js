@@ -205,7 +205,7 @@
       '<div class="row g-3 small">' +
         '<div class="col-md-5"><label class="form-label fw-semibold">Código / Slug *</label><input id="prSlug" class="form-control form-control-sm" value="' + esc(defaultSlug) + '" placeholder="ej: gonet, clinica-sur" /></div>' +
         '<div class="col-md-7"><label class="form-label fw-semibold">Nombre comercial *</label><input id="prNombre" class="form-control form-control-sm" value="' + esc(fromReq ? fromReq.empresa : '') + '" /></div>' +
-        '<div class="col-md-4"><label class="form-label fw-semibold">Rubro</label><select id="prRubro" class="form-select form-select-sm"><option value="telecom">Telecom / ISP</option><option value="salud">Hospital / Clínica</option><option value="oficina">Oficina / Servicios</option><option value="comercio">Comercio / Tienda</option></select></div>' +
+        '<div class="col-md-4"><label class="form-label fw-semibold">Rubro</label><select id="prRubro" class="form-select form-select-sm"><option value="telecom">Telecom / ISP</option><option value="salud">Hospital / Clínica</option><option value="oficina">Oficina / Servicios</option><option value="comercio">Comercio / Tienda</option><option value="bingos">Bingos y Eventos</option></select></div>' +
         '<div class="col-md-4"><label class="form-label fw-semibold">País</label><select id="prPais" class="form-select form-select-sm">' + countryOpts + '</select></div>' +
         '<div class="col-md-4"><label class="form-label fw-semibold">Plan</label><select id="prPlan" class="form-select form-select-sm">' + planOpts + '</select></div>' +
         '<div class="col-md-4"><label class="form-label fw-semibold">Vencimiento</label><input type="date" id="prVence" class="form-control form-control-sm" value="2027-02-28" /></div>' +
@@ -298,7 +298,7 @@
         '<div class="col-md-3"><label class="form-label fw-semibold">Vencimiento</label><input type="date" id="eoVence" class="form-control form-control-sm" value="' + esc(org.fecha_vencimiento) + '" /></div>' +
         '<div class="col-md-4"><label class="form-label fw-semibold">Máx. usuarios</label><input type="number" id="eoUsers" class="form-control form-control-sm" value="' + esc(org.max_usuarios) + '" /></div>' +
         '<div class="col-md-4"><label class="form-label fw-semibold">Tope tokens/mes</label><input type="number" id="eoTokens" class="form-control form-control-sm" value="' + esc(org.max_tokens_mes) + '" /></div>' +
-        '<div class="col-md-4"><label class="form-label fw-semibold">Rubro</label><select id="eoRubro" class="form-select form-select-sm"><option value="telecom">Telecom / ISP</option><option value="salud">Hospital / Clínica</option><option value="oficina">Oficina / Servicios</option><option value="comercio">Comercio / Tienda</option></select></div>' +
+        '<div class="col-md-4"><label class="form-label fw-semibold">Rubro</label><select id="eoRubro" class="form-select form-select-sm"><option value="telecom">Telecom / ISP</option><option value="salud">Hospital / Clínica</option><option value="oficina">Oficina / Servicios</option><option value="comercio">Comercio / Tienda</option><option value="bingos">Bingos y Eventos</option></select></div>' +
         '<div class="col-12 d-flex flex-wrap gap-3">' +
           '<div class="form-check"><input class="form-check-input" type="checkbox" id="eoVoz"' + (org.notas_voz !== 'NO' ? ' checked' : '') + ' /><label class="form-check-label" for="eoVoz">Notas de voz</label></div>' +
           '<div class="form-check"><input class="form-check-input" type="checkbox" id="eoByok"' + ((org.permitir_byok_ia === 'SI' || isSoloByok) ? ' checked' : '') + ' /><label class="form-check-label fw-bold text-primary" for="eoByok">Permitir IA BYOK</label></div>' +
@@ -372,6 +372,7 @@
     const rubro = String(org.rubro || 'telecom').toLowerCase();
     const isTelecom = rubro === 'telecom';
     const isSalud = rubro === 'salud';
+    const isBingos = rubro === 'bingos';
     const ind = window.BotI18n.getIndustry(rubro);
 
     const linkedWa = String(sys.numero_vinculado || org.whatsapp_number || '').replace(/[^\d]/g, '');
@@ -400,11 +401,20 @@
             { cmd: '/quirofano', desc: 'Agenda y solicitud de quirófanos (médicos acreditados)', zero: true },
             { cmd: '/recepcion', desc: 'Contacto directo con recepción o admisión humana', zero: true }
           ]
-        : [
-            { cmd: '/contratar', desc: 'Inicia solicitud comercial (' + ind.queues.Ventas + ')', zero: true },
-            { cmd: '/soporte', desc: 'Registra caso o trámite (' + ind.queues.Reparaciones + ')', zero: true },
-            { cmd: '/agente', desc: 'Deriva a atención humana (' + ind.queues.Agente + ')', zero: true }
-          ]);
+        : (isBingos
+          ? [
+              { cmd: '/comprar', desc: 'Compra guiada de cartones con catálogo en vivo de BingoPro', zero: true },
+              { cmd: '/pedido', desc: 'Consulta estado del pedido o enlace de descarga del PDF', zero: true },
+              { cmd: 'Foto de comprobante', desc: 'Visión IA (BYOK) lee banco/monto/referencia y crea el pedido', zero: false },
+              { cmd: 'PENDIENTES', desc: '(Admin) Lista pedidos online pendientes de aprobación', zero: true },
+              { cmd: 'APROBAR <id>', desc: '(Admin) Aprueba, genera PDF y lo envía al comprador', zero: true },
+              { cmd: 'RECHAZAR <id> <motivo>', desc: '(Admin) Rechaza y avisa automáticamente al comprador', zero: true }
+            ]
+          : [
+              { cmd: '/contratar', desc: 'Inicia solicitud comercial (' + ind.queues.Ventas + ')', zero: true },
+              { cmd: '/soporte', desc: 'Registra caso o trámite (' + ind.queues.Reparaciones + ')', zero: true },
+              { cmd: '/agente', desc: 'Deriva a atención humana (' + ind.queues.Agente + ')', zero: true }
+            ]));
 
     const adminCommands = isAdmin
       ? [
@@ -450,11 +460,17 @@
             { n: '2', title: 'Agendamiento de citas (/cita)', text: 'Completa una solicitud y gestiónala desde la cola de Citas Médicas.', tab: 'tickets', tabLabel: 'Ver Citas' },
             { n: '3', title: 'Quirófanos e Informes con PIN', text: 'Administra salas, médicos acreditados y pacientes encamados.', tab: 'quirofanos', tabLabel: 'Quirófanos' }
           ]
-        : [
-            { n: '1', title: 'Consultas IA 24/7', text: 'Pregunta al bot sobre servicios, precios y horarios (texto o nota de voz).', tab: 'chats', tabLabel: 'Conversaciones IA' },
-            { n: '2', title: 'Solicitudes y Mapa GPS', text: 'Registra un pedido o caso con ubicación y revísalo en la cola y el Mapa GPS.', tab: 'tickets', tabLabel: 'Ver Solicitudes' },
-            { n: '3', title: 'Editor de Conocimiento', text: 'Actualiza precios o promociones sin programar y aplica en segundos.', tab: isAdmin ? 'conocimiento' : 'resumen', tabLabel: isAdmin ? 'Base de Conocimiento' : 'Resumen' }
-          ]);
+        : (isBingos
+          ? [
+              { n: '1', title: 'Conecta BingoPro', text: 'Ingresa URL /exec, Código Org, BOT_API_KEY y WhatsApp Admin en Conexión BingoPro y pulsa Probar Conexión.', tab: 'bingo_ops', tabLabel: 'Conexión BingoPro' },
+              { n: '2', title: 'Configura Conocimiento + IA BYOK', text: 'Carga reglas, premios y link del en vivo en Base de Conocimiento y activa tu Motor IA.', tab: isAdmin ? 'conocimiento' : 'resumen', tabLabel: isAdmin ? 'Base de Conocimiento' : 'Resumen' },
+              { n: '3', title: 'Ventas 24/7 y Aprobación por WhatsApp', text: 'El comprador envía su comprobante, el bot lo reenvía al admin y con APROBAR <id> entrega el PDF automático.', tab: 'chats', tabLabel: 'Conversaciones IA' }
+            ]
+          : [
+              { n: '1', title: 'Consultas IA 24/7', text: 'Pregunta al bot sobre servicios, precios y horarios (texto o nota de voz).', tab: 'chats', tabLabel: 'Conversaciones IA' },
+              { n: '2', title: 'Solicitudes y Mapa GPS', text: 'Registra un pedido o caso con ubicación y revísalo en la cola y el Mapa GPS.', tab: 'tickets', tabLabel: 'Ver Solicitudes' },
+              { n: '3', title: 'Editor de Conocimiento', text: 'Actualiza precios o promociones sin programar y aplica en segundos.', tab: isAdmin ? 'conocimiento' : 'resumen', tabLabel: isAdmin ? 'Base de Conocimiento' : 'Resumen' }
+            ]));
 
     const topBarHtml =
       '<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 p-2 px-3 rounded-3 mb-3 border" style="background:#f8fafc;">' +
@@ -598,9 +614,12 @@
 
     const isSalud = String(org.rubro || '').toLowerCase() === 'salud';
     const isTelecom = String(org.rubro || '').toLowerCase() === 'telecom';
+    const isBingos = String(org.rubro || '').toLowerCase() === 'bingos';
     if (!isTelecom && adminTab === 'isp_ops') adminTab = 'resumen';
+    if (!isBingos && adminTab === 'bingo_ops') adminTab = 'resumen';
     if (isSalud && adminTab === 'mapa') adminTab = 'quirofanos';
     if (!isSalud && adminTab === 'quirofanos') adminTab = 'mapa';
+    if (isBingos && adminTab === 'mapa') adminTab = 'bingo_ops';
 
     const tabs = [
       { id: 'resumen', label: 'Resumen', icon: 'bi-grid' },
@@ -608,7 +627,9 @@
       { id: 'chats', label: 'Conversaciones IA', icon: 'bi-chat-dots' },
       isSalud
         ? { id: 'quirofanos', label: 'Quirófanos y Médicos', icon: 'bi-hospital' }
-        : { id: 'mapa', label: 'Mapa GPS', icon: 'bi-geo-alt' }
+        : (isBingos
+          ? { id: 'bingo_ops', label: 'Conexión BingoPro', icon: 'bi-ticket-perforated' }
+          : { id: 'mapa', label: 'Mapa GPS', icon: 'bi-geo-alt' })
     ];
     if (isTelecom) {
       tabs.splice(2, 0, { id: 'isp_ops', label: 'Operaciones ISP', icon: 'bi-router' });
@@ -685,6 +706,13 @@
         window.BotIspUI.render($body, orgData);
       } else {
         $body.innerHTML = '<div class="alert alert-warning small">El módulo de Operaciones ISP no se cargó correctamente. Recarga la página con Cmd/Ctrl + Shift + R.</div>';
+      }
+    }
+    else if (adminTab === 'bingo_ops') {
+      if (window.BotBingoUI && window.BotBingoUI.render) {
+        window.BotBingoUI.render($body, orgData);
+      } else {
+        $body.innerHTML = '<div class="alert alert-warning small">El módulo de Bingos no se cargó correctamente. Recarga la página con Cmd/Ctrl + Shift + R.</div>';
       }
     }
   }

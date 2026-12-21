@@ -223,6 +223,7 @@
                   '<option value="salud">Hospital / Clínica / Consultorio</option>' +
                   '<option value="oficina">Oficina / Servicios Profesionales</option>' +
                   '<option value="comercio">Comercio / Tienda / Delivery</option>' +
+                  '<option value="bingos">Bingos y Eventos</option>' +
                 '</select></div>' +
               '<div class="col-md-4"><label class="form-label small fw-semibold">País</label><select id="ldPais" class="form-select">' + countryOpts + '</select></div>' +
               '<div class="col-md-4"><label class="form-label small fw-semibold">Plan de interés</label>' +
