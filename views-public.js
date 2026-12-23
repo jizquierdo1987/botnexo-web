@@ -344,6 +344,7 @@
       const org = res.organization;
       const ind = window.BotI18n.getIndustry(org.rubro);
       window.BotApp.applyPublicBrandShell(org.brand_primary, org.brand_bg);
+      document.title = org.nombre + ' — Asistente Virtual';
 
       const waHref = org.whatsapp_number
         ? ('https://wa.me/' + org.whatsapp_number + '?text=' + encodeURIComponent('Hola ' + org.nombre + ', necesito información.'))
