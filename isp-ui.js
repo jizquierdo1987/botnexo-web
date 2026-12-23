@@ -962,6 +962,10 @@
       editingTech: null,
       editingMat: null,
       editingOnt: null,
+      deptsConfig: null,
+      deptsLoaded: false,
+      deptsLoading: false,
+      deptsTestScope: 'todos',
       data: null,
       syncTimer: null,
       syncAttempts: 0,
@@ -982,7 +986,7 @@
       if (!d) return false;
       const cmd = String(d.bot_command || 'NINGUNO').toUpperCase();
       const pendNot = Number(d.notificaciones_pendientes || (d.stats && d.stats.notificaciones_pendientes) || 0);
-      return pendNot > 0 || cmd === 'RECARGAR_ISP_CLIENTES' || cmd === 'RECARGAR_ISP_NAPS' || cmd === 'ENVIAR_NOTIFICACIONES';
+      return pendNot > 0 || cmd === 'RECARGAR_ISP_CLIENTES' || cmd === 'RECARGAR_ISP_NAPS' || cmd === 'ENVIAR_NOTIFICACIONES' || cmd === 'RECARGAR_ISP_DEPTOS' || cmd.indexOf('PROBAR_ISP_DEPTOS') === 0;
     }
 
     function scheduleAutoSync(label) {
@@ -993,7 +997,7 @@
       state.syncTimer = setTimeout(async function () {
         if (!document.body.contains($el)) { stopAutoSync(); return; }
         const activeId = document.activeElement ? document.activeElement.id : '';
-        if (/^(cli|tec|isp|mat|mov|ont|pay|av|nap|dem)/.test(activeId)) { scheduleAutoSync(state.syncLabel); return; }
+        if (/^(cli|tec|isp|mat|mov|ont|pay|av|nap|dem|dep)/.test(activeId)) { scheduleAutoSync(state.syncLabel); return; }
 
         state.syncAttempts++;
         try {
@@ -1900,6 +1904,7 @@
             '<button type="button" data-isp-sub="onts" class="btn btn-sm fw-semibold ' + (state.subtab === 'onts' ? 'btn-success' : 'btn-outline-secondary') + '"><i class="bi bi-upc-scan me-1"></i>ONTs (' + (d.onts || []).length + ')</button>' +
             '<button type="button" data-isp-sub="materiales" class="btn btn-sm fw-semibold ' + (state.subtab === 'materiales' ? 'btn-success' : 'btn-outline-secondary') + '"><i class="bi bi-box-seam me-1"></i>Bodega' + (st.materiales_stock_bajo > 0 ? ' <span class="badge text-bg-danger ms-1">' + st.materiales_stock_bajo + '</span>' : '') + '</button>' +
             '<button type="button" data-isp-sub="tecnicos" class="btn btn-sm fw-semibold ' + (state.subtab === 'tecnicos' ? 'btn-success' : 'btn-outline-secondary') + '"><i class="bi bi-person-gear me-1"></i>Técnicos (' + (d.tecnicos || []).length + ')</button>' +
+            '<button type="button" data-isp-sub="deptos" class="btn btn-sm fw-semibold ' + (state.subtab === 'deptos' ? 'btn-success' : 'btn-outline-secondary') + '"><i class="bi bi-diagram-2 me-1"></i>Departamentos WA' + (state.deptsConfig && state.deptsConfig.activo ? ' <span class="badge text-bg-light text-success ms-1">ON</span>' : '') + '</button>' +
           '</div>' +
           '<div class="d-flex gap-2">' +
             ((d.clientes || []).length === 0 ? '<button type="button" id="ispBtnSeed" class="btn btn-outline-success btn-sm fw-semibold"><i class="bi bi-magic me-1"></i>Cargar Datos Demo</button>' : '') +
@@ -1915,6 +1920,7 @@
         : state.subtab === 'naps' ? renderNaps(d)
         : state.subtab === 'onts' ? renderOnts(d.onts || [], d.tecnicos || [], d.clientes || [])
         : state.subtab === 'materiales' ? renderMateriales(d)
+        : state.subtab === 'deptos' ? renderDeptos()
         : renderTecnicos(d.tecnicos || [], d.onts || []);
 
       $el.innerHTML = syncBanner + kpiHtml + subtabsHtml + bodyHtml;
@@ -3026,6 +3032,184 @@
         '</div>';
     }
 
+
+    async function loadDeptsConfig(force) {
+      if (state.deptsLoading) return;
+      if (state.deptsLoaded && !force) return;
+      state.deptsLoading = true;
+      try {
+        const res = await window.BotApi.post(
+          'org_isp_depts_get',
+          { org_id: orgId },
+          { useTenantShard: true, bypassCache: true }
+        );
+        state.deptsConfig = (res && res.config) || {
+          activo: false,
+          comandos_habilitados: true,
+          ventas: { activo: true, destinos: [] },
+          tecnico: { activo: true, destinos: [] },
+          financiero: { activo: true, destinos: [] },
+          asesor: { activo: false, destinos: [] }
+        };
+        state.deptsLoaded = true;
+      } catch (e) {
+        state.deptsConfig = state.deptsConfig || {
+          activo: false,
+          comandos_habilitados: true,
+          ventas: { activo: true, destinos: [] },
+          tecnico: { activo: true, destinos: [] },
+          financiero: { activo: true, destinos: [] },
+          asesor: { activo: false, destinos: [] }
+        };
+        window.BotApp.toast('No se pudo cargar Departamentos WA: ' + e.message);
+      } finally {
+        state.deptsLoading = false;
+        if (state.subtab === 'deptos') draw();
+      }
+    }
+
+    function readDeptsFromForm() {
+      const parseArea = function (pfx) {
+        const chk = $el.querySelector('#dep_' + pfx + '_act');
+        const ta = $el.querySelector('#dep_' + pfx + '_dest');
+        const list = String(ta ? ta.value : '')
+          .split(/[\n,;]+/)
+          .map(function (x) { return x.trim(); })
+          .filter(Boolean);
+        return {
+          activo: chk ? chk.checked : false,
+          destinos: list
+        };
+      };
+      const chkAll = $el.querySelector('#depMasterAct');
+      const chkCmd = $el.querySelector('#depCmdsAct');
+      return {
+        activo: chkAll ? chkAll.checked : false,
+        comandos_habilitados: chkCmd ? chkCmd.checked : true,
+        ventas: parseArea('ventas'),
+        tecnico: parseArea('tecnico'),
+        financiero: parseArea('financiero'),
+        asesor: parseArea('asesor')
+      };
+    }
+
+    function renderDeptos() {
+      if (!state.deptsLoaded && !state.deptsConfig) {
+        return '<div class="bn-card p-4 text-center text-secondary small"><div class="spinner-border spinner-border-sm text-success me-2"></div>Cargando configuración de Departamentos WhatsApp...</div>';
+      }
+      const cfg = state.deptsConfig || {
+        activo: false,
+        comandos_habilitados: true,
+        ventas: { activo: true, destinos: [] },
+        tecnico: { activo: true, destinos: [] },
+        financiero: { activo: true, destinos: [] },
+        asesor: { activo: false, destinos: [] }
+      };
+
+      const cardsMeta = [
+        {
+          key: 'ventas',
+          title: 'Comercial / Ventas',
+          icon: 'bi-rocket-takeoff-fill text-success',
+          desc: 'Recibe nuevas solicitudes de instalación (/contratar) con cálculo automático de caja NAP más cercana, distancia y puertos libres, más alertas del Radar de Demanda (/cobertura).',
+          cmds: 'VENTAS · TOMAR V-XX · CERRAR V-XX nota'
+        },
+        {
+          key: 'tecnico',
+          title: 'Técnico / Soporte',
+          icon: 'bi-wrench-adjustable-circle-fill text-danger',
+          desc: 'Recibe tickets técnicos (/soporte) con pin GPS y cruce automático del abonado (plan, sector y serie ONT). Permite asignar y reenviar la orden al técnico por WhatsApp.',
+          cmds: 'TICKETS · ASIGNAR TK-XXXX Luis · ATENDIDO TK-XXXX nota'
+        },
+        {
+          key: 'financiero',
+          title: 'Financiero / Cobranza',
+          icon: 'bi-receipt-cutoff text-primary',
+          desc: 'Recibe al instante la foto del comprobante (/pagar), saldo actual, alerta de referencia duplicada y permite aprobar o rechazar con envío automático de recibo al cliente.',
+          cmds: 'PAGOS · APROBAR PAG-XXXX · RECHAZAR PAG-XXXX motivo'
+        },
+        {
+          key: 'asesor',
+          title: 'Atención / Recepción',
+          icon: 'bi-headset text-warning',
+          desc: 'Recibe derivaciones cuando un cliente solicita hablar con un asesor humano (/agente) con sus datos y motivo resumido.',
+          cmds: 'AGENTES · CERRAR A-XX nota'
+        }
+      ];
+
+      const areaCardsHtml = cardsMeta.map(function (m) {
+        const a = cfg[m.key] || { activo: false, destinos: [] };
+        const destStr = Array.isArray(a.destinos) ? a.destinos.join(', ') : '';
+        return '<div class="col-lg-6">' +
+          '<div class="bn-card p-3 h-100">' +
+            '<div class="d-flex justify-content-between align-items-center gap-2 mb-2">' +
+              '<div class="fw-bold small"><i class="bi ' + m.icon + ' me-1"></i>' + esc(m.title) + '</div>' +
+              '<div class="form-check form-switch mb-0">' +
+                '<input class="form-check-input" type="checkbox" id="dep_' + m.key + '_act"' + (a.activo ? ' checked' : '') + ' />' +
+                '<label class="form-check-label small fw-semibold" for="dep_' + m.key + '_act">' + (a.activo ? 'Activo' : 'Inactivo') + '</label>' +
+              '</div>' +
+            '</div>' +
+            '<p class="small text-secondary mb-2" style="font-size:12px;">' + esc(m.desc) + '</p>' +
+            '<label class="form-label small fw-semibold mb-1">WhatsApp(s) autorizados o ID de Grupo (separados por coma)</label>' +
+            '<textarea id="dep_' + m.key + '_dest" rows="2" class="form-control form-control-sm font-monospace" placeholder="Ej: 593984885933, 593991234567 o 120363...@g.us">' + esc(destStr) + '</textarea>' +
+            '<div class="mt-2 small text-secondary" style="font-size:11px;"><strong>Comandos WA:</strong> <code>' + esc(m.cmds) + '</code></div>' +
+          '</div>' +
+        '</div>';
+      }).join('');
+
+      return (
+        '<div class="bn-card p-3 mb-3 border-success">' +
+          '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">' +
+            '<div>' +
+              '<div class="fw-bold small"><i class="bi bi-diagram-2-fill text-success me-1"></i>Despacho y Gestión por Departamentos WhatsApp (0 tokens IA)</div>' +
+              '<div class="small text-secondary">Configura opcionalmente qué áreas internas reciben alertas automáticas en WhatsApp y pueden gestionar pedidos, tickets o comprobantes desde su celular.</div>' +
+            '</div>' +
+            '<span class="badge ' + (cfg.activo ? 'text-bg-success' : 'text-bg-secondary') + '">' + (cfg.activo ? 'Canal Interno ACTIVO' : 'Desactivado') + '</span>' +
+          '</div>' +
+          '<div class="row g-2 small mt-1 pt-2 border-top">' +
+            '<div class="col-md-6">' +
+              '<div class="form-check form-switch">' +
+                '<input class="form-check-input" type="checkbox" id="depMasterAct"' + (cfg.activo ? ' checked' : '') + ' />' +
+                '<label class="form-check-label fw-bold" for="depMasterAct">Activar alertas automáticas a Departamentos WhatsApp</label>' +
+              '</div>' +
+            '</div>' +
+            '<div class="col-md-6">' +
+              '<div class="form-check form-switch">' +
+                '<input class="form-check-input" type="checkbox" id="depCmdsAct"' + (cfg.comandos_habilitados ? ' checked' : '') + ' />' +
+                '<label class="form-check-label fw-semibold text-primary" for="depCmdsAct">Permitir comandos bidireccionales desde WhatsApp (APROBAR, ASIGNAR, TOMAR...)</label>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="row g-3 mb-3">' + areaCardsHtml + '</div>' +
+        '<div class="bn-card p-3 mb-3">' +
+          '<div class="d-flex flex-wrap justify-content-between align-items-center gap-2">' +
+            '<div class="d-flex flex-wrap align-items-center gap-2 small">' +
+              '<label class="fw-semibold mb-0">Probar envío a:</label>' +
+              '<select id="depTestScope" class="form-select form-select-sm w-auto">' +
+                '<option value="todos"' + (state.deptsTestScope === 'todos' ? ' selected' : '') + '>Todos los activos</option>' +
+                '<option value="ventas"' + (state.deptsTestScope === 'ventas' ? ' selected' : '') + '>Comercial / Ventas</option>' +
+                '<option value="tecnico"' + (state.deptsTestScope === 'tecnico' ? ' selected' : '') + '>Técnico / Soporte</option>' +
+                '<option value="financiero"' + (state.deptsTestScope === 'financiero' ? ' selected' : '') + '>Financiero / Cobranza</option>' +
+                '<option value="asesor"' + (state.deptsTestScope === 'asesor' ? ' selected' : '') + '>Atención / Recepción</option>' +
+              '</select>' +
+              '<button type="button" id="depBtnTest" class="btn btn-outline-primary btn-sm fw-semibold"><i class="bi bi-send me-1"></i>Enviar Alerta de Prueba</button>' +
+            '</div>' +
+            '<button type="button" id="depBtnSave" class="btn bn-btn-primary btn-sm fw-semibold"><i class="bi bi-save me-1"></i>Guardar y Sincronizar con el Bot</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="bn-card p-3 bg-light">' +
+          '<div class="fw-bold small mb-1"><i class="bi bi-info-circle text-primary me-1"></i>Tips de operación interna</div>' +
+          '<ul class="small text-secondary mb-0 ps-3">' +
+            '<li>Un mismo número (por ejemplo, el dueño del ISP) puede estar en varios departamentos a la vez.</li>' +
+            '<li>Cada número solo puede ejecutar comandos de los departamentos donde esté autorizado (un técnico no puede aprobar pagos).</li>' +
+            '<li>Si prefieres recibir alertas en un <strong>grupo interno de WhatsApp</strong> (ej. "Cuadrillas Fibra"), agrega el bot al grupo, escribe <code>/idgrupo</code> y pega el código <code>120363...@g.us</code> arriba.</li>' +
+            '<li>Cualquier encargado autorizado puede escribir <code>PENDIENTES</code> o <code>/deptos</code> al bot para ver su resumen y guía rápida.</li>' +
+          '</ul>' +
+        '</div>'
+      );
+    }
+
     function bindEvents() {
       const btnRef = $el.querySelector('#ispBtnRefresh');
       if (btnRef) {
@@ -3062,6 +3246,7 @@
           state.editingOnt = null;
           state.editingNap = null;
           draw();
+          if (state.subtab === 'deptos') loadDeptsConfig(false);
         };
       });
 
@@ -3887,6 +4072,58 @@
           };
         };
       });
+
+      // --- Departamentos WA ---
+      const depScope = $el.querySelector('#depTestScope');
+      if (depScope) depScope.onchange = function () { state.deptsTestScope = depScope.value; };
+
+      const depBtnSave = $el.querySelector('#depBtnSave');
+      if (depBtnSave) {
+        depBtnSave.onclick = async function () {
+          const newCfg = readDeptsFromForm();
+          depBtnSave.disabled = true;
+          depBtnSave.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Guardando...';
+          try {
+            const r = await window.BotApi.post(
+              'org_isp_depts_save',
+              { org_id: orgId, config: newCfg },
+              { useTenantShard: true }
+            );
+            state.deptsConfig = r.config || newCfg;
+            state.deptsLoaded = true;
+            window.BotApp.toast(r.message);
+            await loadData({ expectSync: true, syncLabel: 'Sincronizando Departamentos WA con el servidor del bot...' });
+          } catch (e) {
+            depBtnSave.disabled = false;
+            depBtnSave.innerHTML = '<i class="bi bi-save me-1"></i>Guardar y Sincronizar con el Bot';
+            window.BotApp.toast('Error: ' + e.message);
+          }
+        };
+      }
+
+      const depBtnTest = $el.querySelector('#depBtnTest');
+      if (depBtnTest) {
+        depBtnTest.onclick = async function () {
+          const curCfg = readDeptsFromForm();
+          depBtnTest.disabled = true;
+          depBtnTest.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Enviando...';
+          try {
+            const r = await window.BotApi.post(
+              'org_isp_depts_test',
+              { org_id: orgId, departamento: state.deptsTestScope || 'todos', config: curCfg },
+              { useTenantShard: true }
+            );
+            state.deptsConfig = r.config || curCfg;
+            state.deptsLoaded = true;
+            window.BotApp.toast(r.message);
+            await loadData({ expectSync: true, syncLabel: 'Enviando alerta de prueba a Departamentos WA...' });
+          } catch (e) {
+            depBtnTest.disabled = false;
+            depBtnTest.innerHTML = '<i class="bi bi-send me-1"></i>Enviar Alerta de Prueba';
+            window.BotApp.toast('Error: ' + e.message);
+          }
+        };
+      }
     }
 
     try {
