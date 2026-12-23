@@ -765,26 +765,64 @@
     });
   }
 
+  function parseTicketTimeMs(str) {
+    const s = String(str || '').trim();
+    if (!s) return 0;
+    const dmy = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[\s,]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+    if (dmy) {
+      return new Date(
+        Number(dmy[3]),
+        Number(dmy[2]) - 1,
+        Number(dmy[1]),
+        Number(dmy[4] || 0),
+        Number(dmy[5] || 0),
+        Number(dmy[6] || 0)
+      ).getTime();
+    }
+    const ymd = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[\sT]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+    if (ymd) {
+      return new Date(
+        Number(ymd[1]),
+        Number(ymd[2]) - 1,
+        Number(ymd[3]),
+        Number(ymd[4] || 0),
+        Number(ymd[5] || 0),
+        Number(ymd[6] || 0)
+      ).getTime();
+    }
+    const ts = Date.parse(s);
+    return Number.isFinite(ts) ? ts : 0;
+  }
+
   function renderTabTickets($el, $app) {
     const ind = window.BotI18n.getIndustry(orgData.organization.rubro);
     const mapKey = { Ventas: 'ventas', Reparaciones: 'reparaciones', Agente: 'agente' };
-    const list = (orgData.tables[mapKey[ticketQueue]] || []).filter(function (it) {
-      const st = String(it.estado || it.status || 'Pendiente').toLowerCase();
-      const asg = String(it.atendido || it.usuario || '').trim();
-      if (ticketFilter === 'pendientes') return st.indexOf('atendid') === -1 && st.indexOf('cerrad') === -1 && st.indexOf('instalad') === -1;
-      if (ticketFilter === 'sin_asignar') return !asg;
-      return true;
-    });
+    const list = (orgData.tables[mapKey[ticketQueue]] || [])
+      .filter(function (it) {
+        const st = String(it.estado || it.status || 'Pendiente').toLowerCase();
+        const asg = String(it.atendido || it.usuario || '').trim();
+        if (ticketFilter === 'pendientes') return st.indexOf('atendid') === -1 && st.indexOf('cerrad') === -1 && st.indexOf('instalad') === -1;
+        if (ticketFilter === 'sin_asignar') return !asg;
+        return true;
+      })
+      .slice()
+      .sort(function (a, b) {
+        const ta = parseTicketTimeMs(a.fecha);
+        const tb = parseTicketTimeMs(b.fecha);
+        if (tb !== ta) return tb - ta;
+        return Number(b._rowNumber || 0) - Number(a._rowNumber || 0);
+      });
 
     const rowsHtml = list.slice(0, 100).map(function (it, idx) {
       const st = it.estado || it.status || 'Pendiente';
+      const asgLabel = String(it.atendido || it.usuario || '').trim() || 'Sin asignar';
       const phone = String(it.telefono || it.contacto || '').replace(/[^\d]/g, '');
       const wa = phone ? ('https://wa.me/' + phone) : '';
       return '<tr>' +
         '<td class="small text-secondary text-nowrap">' + esc(it.fecha) + '</td>' +
         '<td><div class="fw-semibold small">' + esc(it.nombre || 'Sin nombre') + '</div><div class="small text-secondary">' + esc(it.cedula || it.suscriptor || '-') + ' · ' + esc(it.contacto || it.telefono) + '</div></td>' +
         '<td class="small">' + (it.plan_interes ? '<strong>' + esc(it.plan_interes) + ':</strong> ' : '') + esc(it.observaciones || '-') + (it.direccion ? '<div class="text-secondary">' + esc(it.direccion) + '</div>' : '') + '</td>' +
-        '<td class="small"><span class="badge text-bg-light border">' + esc(st) + '</span><div class="text-secondary">' + esc(it.atendido || 'Sin asignar') + '</div></td>' +
+        '<td class="small"><span class="badge text-bg-light border">' + esc(st) + '</span><div class="text-secondary">' + esc(asgLabel) + '</div></td>' +
         '<td class="text-end text-nowrap">' +
           '<button class="btn btn-dark btn-sm py-0 px-2 me-1" data-tk-idx="' + idx + '">Gestionar</button>' +
           (wa ? '<a href="' + wa + '" target="_blank" class="btn btn-success btn-sm py-0 px-2">WA</a>' : '') +
@@ -817,12 +855,17 @@
       b.onclick = function () {
         const it = list[Number(b.getAttribute('data-tk-idx'))];
         if (!it) return;
+        const curSt = it.estado || it.status || 'Pendiente';
         window.BotApp.openModal(
           'Gestionar Solicitud — ' + (it.nombre || ''),
           '<div class="mb-3 small"><label class="form-label fw-semibold">Estado</label><select id="mTkSt" class="form-select form-select-sm"><option>Pendiente</option><option>En Proceso</option><option>Atendido</option><option>Cerrado</option><option>Descartado</option></select></div>' +
           '<div class="mb-2 small"><label class="form-label fw-semibold">Nota de gestión</label><textarea id="mTkNota" rows="3" class="form-control form-control-sm"></textarea></div>',
           '<button class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button><button class="btn bn-btn-primary btn-sm" id="mTkSave">Guardar</button>'
         );
+        const selSt = document.getElementById('mTkSt');
+        if (selSt && Array.from(selSt.options).some(function (o) { return o.value === curSt; })) {
+          selSt.value = curSt;
+        }
         document.getElementById('mTkSave').onclick = async function () {
           try {
             await window.BotApi.post('org_manage_ticket', {
@@ -834,6 +877,7 @@
             }, { useTenantShard: true });
             window.BotApp.closeModal();
             window.BotApp.toast('Gestión guardada.');
+            if (window.BotApi && window.BotApi.invalidateCache) window.BotApi.invalidateCache();
             renderOrgAdmin($app);
           } catch (e) { window.BotApp.toast('Error: ' + e.message); }
         };
