@@ -354,7 +354,7 @@
         '<div class="container py-5" style="max-width:760px">' +
           '<div class="bn-card p-4 p-md-5 text-center mb-4">' +
             (org.logo_url
-              ? '<img src="' + esc(org.logo_url) + '" alt="' + esc(org.nombre) + '" class="rounded-4 shadow-sm mb-3" style="width:92px;height:92px;object-fit:cover" />'
+              ? '<img src="' + esc(org.logo_url) + '" alt="' + esc(org.nombre) + '" class="rounded-4 shadow-sm mb-3" style="width:92px;height:92px;object-fit:contain bg-white p-1" />'
               : '<div class="d-inline-flex align-items-center justify-content-center rounded-4 mb-3 fs-2 fw-bold" style="width:84px;height:84px;background:var(--brand-accent-bg);color:var(--brand-accent-fg)"><i class="bi ' + esc(ind.icon) + '"></i></div>') +
             '<h2 class="fw-black mb-1">' + esc(org.nombre) + '</h2>' +
             '<p class="small text-secondary mb-3">' + esc(org.public_tagline) + ' · ' + esc(ind.label) + '</p>' +

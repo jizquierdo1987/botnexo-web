@@ -320,3 +320,16 @@ body.public-brand-shell {
   transition: border-color 0.15s ease, transform 0.12s ease;
 }
 .bn-map-item:hover { border-color: var(--bn-primary); transform: translateY(-1px); }
+
+body.public-brand-shell header,
+body.public-brand-shell .navbar,
+body.public-brand-shell .bn-topbar,
+body.public-brand-shell #topbar {
+  display: none !important;
+}
+
+body.public-brand-shell .bn-card img[alt] {
+  object-fit: contain !important;
+  background: #ffffff;
+  padding: 6px;
+}
